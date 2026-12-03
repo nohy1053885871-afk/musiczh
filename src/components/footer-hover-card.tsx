@@ -47,6 +47,20 @@ export function FooterHoverCard({
   const [imageFailed, setImageFailed] = useState(false)
   const [desktopMaxHeight, setDesktopMaxHeight] = useState(480)
 
+  useEffect(() => {
+    // Defer the image until the homepage has loaded, even when the footer is offscreen.
+    let timer: number | undefined
+    const afterPageLoad = () => {
+      timer = window.setTimeout(() => setRequested(true), 0)
+    }
+    if (document.readyState === 'complete') afterPageLoad()
+    else window.addEventListener('load', afterPageLoad, { once: true })
+    return () => {
+      window.removeEventListener('load', afterPageLoad)
+      window.clearTimeout(timer)
+    }
+  }, [])
+
   const setTriggerRef = useCallback((node: HTMLButtonElement | null) => {
     triggerRef.current = node
     impressionRef(node)
@@ -125,12 +139,19 @@ export function FooterHoverCard({
       )}
       <img
         src={config.imageUrl}
+        loading="eager"
+        fetchPriority={open ? 'auto' : 'low'}
         width={config.imageWidth}
         height={config.imageHeight}
         alt={`${config.label}图片`}
         className={`block h-auto w-full rounded-md transition-opacity duration-200 ${loaded ? 'opacity-100' : 'absolute opacity-0'}`}
         onLoad={() => setLoaded(true)}
         onError={() => {
+          if (!openRef.current) {
+            setLoaded(false)
+            setRequested(false)
+            return
+          }
           hide()
           setImageFailed(true)
         }}
@@ -207,9 +228,10 @@ export function FooterHoverCard({
         </div>
       )}
 
-      {touchPresentation && open && (
+      {touchPresentation && requested && (
         <div
           id={panelId}
+          hidden={!open}
           role="dialog"
           aria-modal="true"
           aria-label={config.label}
