@@ -57,7 +57,7 @@ adminDownloads.get('/', (c) => {
               json_extract(props,'$.error_code')    AS error_code,
               json_extract(props,'$.error_msg')     AS error_msg
          FROM events ${whereSql}
-        ORDER BY ts DESC
+        ORDER BY ts DESC, id DESC
         LIMIT ? OFFSET ?`,
     )
     .all(...params, size, offset) as Array<{

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../../lib/useReport'
+import { useEffect, useMemo, useState } from 'react'
 import { Space, Input, Select, Tag, Drawer, Descriptions, Typography, Button, Table, Tooltip as AntTooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { CopyOutlined, InfoCircleOutlined } from '@ant-design/icons'
@@ -48,7 +49,6 @@ export function UploadsSection({ rq, reloadKey }: { rq: string; reloadKey: numbe
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<UploadRow[]>([])
   const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(false)
   const [detail, setDetail] = useState<UploadDetail | null>(null)
   const { message } = AntApp.useApp()
 
@@ -57,9 +57,8 @@ export function UploadsSection({ rq, reloadKey }: { rq: string; reloadKey: numbe
     return k === 'range' ? { range: v } : Object.fromEntries(new URLSearchParams(rq))
   }, [rq])
 
-  const load = useCallback(() => {
-    setLoading(true)
-    api
+  const { loading, error, reload: retryReport } = useReport(
+    signal => api
       .uploads({
         ...queryParams,
         page,
@@ -67,12 +66,11 @@ export function UploadsSection({ rq, reloadKey }: { rq: string; reloadKey: numbe
         status: status || undefined,
         ext: ext || undefined,
         q: q || undefined,
-      })
-      .then((d) => { setRows(d.rows); setTotal(d.total) })
-      .finally(() => setLoading(false))
-  }, [queryParams, page, status, ext, q])
-
-  useEffect(() => { load() }, [load, reloadKey])
+      }, signal),
+    (d) => { setRows(d.rows); setTotal(d.total) },
+    [queryParams, page, status, ext, q],
+    reloadKey,
+  )
   useEffect(() => { setPage(1) }, [status, ext, q, rq])
 
   const openDetail = async (id: number) => {
@@ -135,7 +133,8 @@ export function UploadsSection({ rq, reloadKey }: { rq: string; reloadKey: numbe
       ) },
   ]
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={retryReport} />
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <DataTableCard<UploadRow>
         title={`上传日志（共 ${total} 条）`}
@@ -281,5 +280,6 @@ export function UploadsSection({ rq, reloadKey }: { rq: string; reloadKey: numbe
         )}
       </Drawer>
     </Space>
+  </>
   )
 }

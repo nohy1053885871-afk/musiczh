@@ -1,3 +1,4 @@
+import { ReportVisibility } from '../lib/useReport'
 import { useMemo, useState } from 'react'
 import { Tabs, Button, Space, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
@@ -32,13 +33,13 @@ export function DecryptAnalysisPage() {
             上传 / 解密 / 转码 / 下载全链路明细 + 文件格式分布
           </Text>
         </div>
-        <Space>
+        <Space wrap className="report-range-controls">
           <AppRangePicker value={range} onChange={setRange} />
           <Button icon={<ReloadOutlined />} onClick={reload}>刷新</Button>
         </Space>
       </div>
 
-      <Tabs activeKey={activeTab} onChange={setActiveTab} items={items} />
+      <Tabs activeKey={activeTab} onChange={setActiveTab} items={items.map(item => ({ ...item, children: <ReportVisibility.Provider value={activeTab === item.key}>{item.children}</ReportVisibility.Provider> }))} />
     </div>
   )
 }

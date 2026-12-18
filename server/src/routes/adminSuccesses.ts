@@ -1,3 +1,4 @@
+import { parseTimeRange } from '../lib/timeRange.js'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import db from '../db.js'
@@ -26,7 +27,9 @@ const SUCCESS_EVENTS = ['decrypt_done', 'transcode_done']
 adminSuccesses.get('/', (c) => {
   const parsed = ListQuery.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
   if (!parsed.success) return c.json({ error: 'invalid_query', detail: parsed.error.issues }, 400)
-  const { stage, q, ext, from, to, page, size } = parsed.data
+  const { stage, q, ext, page, size } = parsed.data
+  const { from, to } = c.req.query('range') && parsed.data.from == null && parsed.data.to == null
+    ? parseTimeRange(c) : parsed.data
 
   const where: string[] = []
   const params: any[] = []
@@ -41,8 +44,8 @@ adminSuccesses.get('/', (c) => {
 
   if (ext) { where.push("json_extract(props,'$.file_ext') = ?"); params.push(ext) }
   if (q)   { where.push("json_extract(props,'$.file_name') LIKE ?"); params.push(`%${q}%`) }
-  if (from) { where.push('ts >= ?'); params.push(from) }
-  if (to)   { where.push('ts <= ?'); params.push(to) }
+  if (from != null) { where.push('ts >= ?'); params.push(from) }
+  if (to != null) { where.push('ts <= ?'); params.push(to) }
 
   const whereSql = `WHERE ${where.join(' AND ')}`
 
@@ -59,7 +62,7 @@ adminSuccesses.get('/', (c) => {
               json_extract(props,'$.file_size') AS file_size,
               json_extract(props,'$.source')    AS source
          FROM events ${whereSql}
-        ORDER BY ts DESC
+        ORDER BY ts DESC, id DESC
         LIMIT ? OFFSET ?`,
     )
     .all(...params, size, offset) as Array<{

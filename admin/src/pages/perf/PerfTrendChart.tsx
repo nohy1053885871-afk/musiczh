@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../../lib/useReport'
+import { useMemo, useState } from 'react'
 import { Card, Segmented, Empty, Typography } from 'antd'
 import {
   CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -26,18 +27,15 @@ function sourceName(key: string): string {
 
 export function PerfTrendChart({ rq, reloadKey }: { rq: string; reloadKey: number }) {
   const [data, setData] = useState<PerfTimeseriesResp | null>(null)
-  const [loading, setLoading] = useState(false)
   const [metric, setMetric] = useState<Metric>('convert')
 
-  useEffect(() => {
-    let alive = true
-    setLoading(true)
-    api
-      .perfTimeseries(rq)
-      .then((d) => { if (alive) setData(d) })
-      .finally(() => { if (alive) setLoading(false) })
-    return () => { alive = false }
-  }, [rq, reloadKey])
+  const { loading, error, reload: retryReport } = useReport(
+    signal => api
+      .perfTimeseries(rq, signal),
+    (d) => { setData(d) },
+    [rq],
+    reloadKey,
+  )
 
   const series = data ? data[metric] : undefined
   const points = series?.points ?? []
@@ -55,7 +53,8 @@ export function PerfTrendChart({ rq, reloadKey }: { rq: string; reloadKey: numbe
     [metric],
   )
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={retryReport} />
     <Card
       title="按来源拆分（每 MB 耗时趋势）"
       extra={
@@ -107,5 +106,6 @@ export function PerfTrendChart({ rq, reloadKey }: { rq: string; reloadKey: numbe
         )}
       </div>
     </Card>
+  </>
   )
 }

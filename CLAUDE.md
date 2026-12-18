@@ -11,7 +11,7 @@
 - Cloudflare 预览站：https://preview.shiyinmp3.com（`noindex`）
 - 旧域应急运营后台：https://sleepno.cn/admin（仅项目主登录，账号在 server `.env` 里 seed）
 - GitHub：https://github.com/nohy1053885871-afk/musiczh
-- 当前开发版本：v0.8.19（运营后台 v0.4.25，API v0.4.18）
+- 当前开发版本：v0.8.19（运营后台 v0.4.26，API v0.4.19）
 - 当前生产版本：Cloudflare/阿里云主站 v0.8.19 · 运营后台 v0.4.25 · API v0.4.18
 - 上线状态：Cloudflare/阿里云用户端 v0.8.19 ✅ · Cloudflare/阿里云运营后台 v0.4.25 ✅ · API v0.4.18 ✅
 
@@ -143,6 +143,8 @@ vendor/libav/         # LibAV.js 固定配置、版本、哈希与可复现构�
 - **工程原则·校验输出而非只校验输入**：解密/解析代码必须校验产物 magic，权威信号（真实字节）优先于元数据；偏移/解析失败用 magic 锚定自愈，绝不放乱码产物下游。
 - **迭代复盘**：`docs/retrospectives/` 每版一个文件（`NN-版本-日期.md`）+ README 索引；新迭代起手先读最新一篇的 action items。较大功能的发布计划里必须列「上线观测指标」（验证什么 / 看哪个事件 / 期望趋势 / 评估窗口）。
 - **较大运营/流量/SEO 需求**：先读 `docs/ops/2026-05-user-growth.md`。
+
+- **运营数据与后台性能**：新增或调整看板、统计、列表、埋点存储、查询及导出必须按 [运营数据存储与查询规范](docs/ADMIN_ANALYTICS_STANDARD.md) 设计、对账和验收。在 PR 中说明粒度、增量/保留、查询隔离、并发负载及回滚依据。
 
 ## 核心数据结构
 

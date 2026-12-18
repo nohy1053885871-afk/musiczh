@@ -27,13 +27,14 @@ function boundaryFilter(
   fullStart: number,
   fullEnd: number,
 ): { sql: string; params: number[] } {
-  const hasFullDays = fullEnd > fullStart
-  const boundary = hasFullDays ? 'AND (ts < ? OR ts >= ?)' : ''
-  const max = request.maxEventId == null ? '' : 'AND id <= ?'
-  const params = [request.from, request.to]
-  if (hasFullDays) params.push(fullStart, fullEnd)
-  if (request.maxEventId != null) params.push(request.maxEventId)
-  return { sql: `ts >= ? AND ts <= ? ${boundary} ${max}`, params }
+  const ranges = fullEnd > fullStart
+    ? [[request.from,fullStart-1],[fullEnd,request.to]].filter(([start,end]) => end >= start)
+    : [[request.from,request.to]]
+  if (!ranges.length) return { sql: '0', params: [] }
+  const params = ranges.flat()
+  const windows = ranges.map(() => 'ts BETWEEN ? AND ?').join(' OR ')
+  if (request.maxEventId == null) return { sql: `(${windows})`, params }
+  return { sql: `(${windows}) AND id <= ?`, params: [...params, request.maxEventId] }
 }
 
 function rawBoundaryMetrics(
@@ -193,18 +194,18 @@ export function computeRollupBundle(
 ): OverviewBundle {
   const started = performance.now()
   const queryStarted = performance.now()
-  const { fullStart, fullEnd } = splitRange(request.from, request.to)
+  const span = splitRange(request.from, request.to)
+  const rawBefore = db.prepare('SELECT raw_before FROM analytics_retention WHERE singleton=1').pluck().get() as number | undefined
+  const fullStart = Math.max(span.fullStart, rawBefore ?? span.fullStart)
+  const fullEnd = span.fullEnd
   const dayMetrics = new Map<number, DailyMetrics>()
-  const dayVisitors: DailyVisitor[] = []
 
   if (fullEnd > fullStart) {
     const metricRows = db.prepare(
       `SELECT * FROM overview_daily_metrics WHERE day >= ? AND day < ? ORDER BY day`,
     ).all(fullStart, fullEnd) as DailyMetrics[]
     for (const row of metricRows) dayMetrics.set(row.day, { ...row })
-    dayVisitors.push(...db.prepare(
-      `SELECT * FROM overview_daily_visitors WHERE day >= ? AND day < ?`,
-    ).all(fullStart, fullEnd) as DailyVisitor[])
+
   }
 
   const boundaryMetrics = rawBoundaryMetrics(db, request, fullStart, fullEnd)
@@ -213,14 +214,37 @@ export function computeRollupBundle(
     mergeMetrics(current, row)
     dayMetrics.set(row.day, current)
   }
-  dayVisitors.push(...rawBoundaryVisitors(db, request, fullStart, fullEnd))
 
+
+  const visitorsByDay = new Map<number, {
+    uv: number
+    uv_sleepno_cn: number
+    uv_shiyinmp3_com: number
+    upload_uv: number
+    download_uv: number
+  }>()
   const visitors = new Map<string, DailyVisitor>()
-  for (const row of dayVisitors) {
-    const current = visitors.get(row.visitor_id)
-    if (current) mergeVisitor(current, row)
-    else visitors.set(row.visitor_id, { ...row })
+  let visitorDays = 0
+  function countVisitor(visitor: DailyVisitor) {
+    visitorDays++
+    const previous = visitors.get(visitor.visitor_id)
+    if (previous) mergeVisitor(previous, visitor)
+    else visitors.set(visitor.visitor_id, { ...visitor })
+    const slot = visitorsByDay.get(visitor.day) ?? {
+      uv: 0, uv_sleepno_cn: 0, uv_shiyinmp3_com: 0, upload_uv: 0, download_uv: 0,
+    }
+    slot.uv += visitor.has_pageview
+    slot.uv_sleepno_cn += visitor.has_pageview_sleepno_cn
+    slot.uv_shiyinmp3_com += visitor.has_pageview_shiyinmp3_com
+    slot.upload_uv += visitor.has_upload
+    slot.download_uv += visitor.has_download
+    visitorsByDay.set(visitor.day, slot)
   }
+  if (fullEnd > fullStart) {
+    const fullDays = db.prepare('SELECT * FROM overview_daily_visitors WHERE day >= ? AND day < ?')
+    for (const row of fullDays.iterate(fullStart, fullEnd)) countVisitor(row as DailyVisitor)
+  }
+  for (const row of rawBoundaryVisitors(db, request, fullStart, fullEnd)) countVisitor(row)
 
   const totals = emptyMetrics(0)
   for (const row of dayMetrics.values()) mergeMetrics(totals, row)
@@ -247,24 +271,6 @@ export function computeRollupBundle(
     ]) },
   }
 
-  const visitorsByDay = new Map<number, {
-    uv: number
-    uv_sleepno_cn: number
-    uv_shiyinmp3_com: number
-    upload_uv: number
-    download_uv: number
-  }>()
-  for (const visitor of dayVisitors) {
-    const slot = visitorsByDay.get(visitor.day) ?? {
-      uv: 0, uv_sleepno_cn: 0, uv_shiyinmp3_com: 0, upload_uv: 0, download_uv: 0,
-    }
-    slot.uv += visitor.has_pageview
-    slot.uv_sleepno_cn += visitor.has_pageview_sleepno_cn
-    slot.uv_shiyinmp3_com += visitor.has_pageview_shiyinmp3_com
-    slot.upload_uv += visitor.has_upload
-    slot.download_uv += visitor.has_download
-    visitorsByDay.set(visitor.day, slot)
-  }
   const days = [...new Set([...dayMetrics.keys(), ...visitorsByDay.keys()])].sort((a, b) => a - b)
   const timeseries = Object.fromEntries(METRIC_KEYS.map((metric) => [
     metric,
@@ -300,7 +306,7 @@ export function computeRollupBundle(
   const deviceMs = performance.now() - deviceStarted
   console.log(JSON.stringify({
     type: 'overview_bundle_compute', source: 'rollup', range: request.range,
-    boundary_days: boundaryMetrics.length, visitor_days: dayVisitors.length,
+    boundary_days: boundaryMetrics.length, visitor_days: visitorDays,
     query_ms: Math.round(queryMs), devices_ms: Math.round(deviceMs),
     total_ms: Math.round(performance.now() - started), rollup_lag_ms: rollupLagMs,
   }))

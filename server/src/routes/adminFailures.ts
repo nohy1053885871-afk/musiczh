@@ -1,3 +1,4 @@
+import { parseTimeRange } from '../lib/timeRange.js'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import db from '../db.js'
@@ -20,7 +21,9 @@ const ListQuery = z.object({
 adminFailures.get('/', (c) => {
   const parsed = ListQuery.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
   if (!parsed.success) return c.json({ error: 'invalid_query', detail: parsed.error.issues }, 400)
-  const { stage, code, q, ext, from, to, page, size } = parsed.data
+  const { stage, code, q, ext, page, size } = parsed.data
+  const { from, to } = c.req.query('range') && parsed.data.from == null && parsed.data.to == null
+    ? parseTimeRange(c) : parsed.data
 
   const where: string[] = []
   const params: any[] = []
@@ -42,7 +45,7 @@ adminFailures.get('/', (c) => {
       `SELECT id, ts, visitor_id, stage, error_code, error_msg,
               file_name, file_ext, file_size, source, app_ver
          FROM failures ${whereSql}
-        ORDER BY ts DESC
+        ORDER BY ts DESC, id DESC
         LIMIT ? OFFSET ?`,
     )
     .all(...params, size, offset)

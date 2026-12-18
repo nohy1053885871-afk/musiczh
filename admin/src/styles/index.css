@@ -16,3 +16,12 @@ body {
   background: #F5F5F5;
   color: rgba(0, 0, 0, 0.88);
 }
+
+@media (max-width: 640px) {
+  .report-range-controls, .report-range-controls > .ant-space-item {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .report-range-controls .ant-segmented-group { flex-wrap: wrap; }
+  .ant-layout-content .ant-table-content { overflow-x: auto; }
+}

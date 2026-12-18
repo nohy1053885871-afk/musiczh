@@ -1,3 +1,4 @@
+import { activityRange } from '../lib/reports/activity.js'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import db from '../db.js'
@@ -19,17 +20,9 @@ const ListQuery = z.object({
   size: z.coerce.number().int().min(1).max(200).default(10),
 })
 
-type RawRow = {
-  visitor_id: string
-  first_ts: number
-  last_ts: number
-  sessions: number
-  events: number
-  ua: string | null
-  ip: string | null
-  first_page: string | null
-  referrer: string | null
-}
+// TEMP 表随当前只读报表连接销毁。筛选和排序在 SQLite 内执行。
+db.function('visitor_device', { deterministic: true }, (ua: string | null) => JSON.stringify(parseUA(ua)))
+db.function('visitor_channel', { deterministic: true }, classifyChannel)
 
 adminVisitors.get('/', (c) => {
   const { from, to, range } = parseTimeRange(c)
@@ -37,83 +30,49 @@ adminVisitors.get('/', (c) => {
   if (!parsed.success) return c.json({ error: 'invalid_query', detail: parsed.error.issues }, 400)
   const { q, browser, os, device_type, channel, page, size } = parsed.data
 
-  const rawRows = db
-    .prepare(
-      `WITH agg AS (
-         SELECT visitor_id,
-                MIN(ts) AS first_ts,
-                MAX(ts) AS last_ts,
-                COUNT(DISTINCT session_id) AS sessions,
-                COUNT(*) AS events
-           FROM events
-          WHERE ts >= ? AND ts <= ?
-          GROUP BY visitor_id
-       ),
-       last_evt AS (
-         SELECT visitor_id, ua, ip,
-                ROW_NUMBER() OVER (PARTITION BY visitor_id ORDER BY ts DESC) AS rn
-           FROM events
-          WHERE ts >= ? AND ts <= ?
-       ),
-       first_evt AS (
-         SELECT visitor_id, page,
-                ROW_NUMBER() OVER (PARTITION BY visitor_id ORDER BY ts ASC) AS rn
-           FROM events
-          WHERE ts >= ? AND ts <= ?
-       ),
-       first_pv AS (
-         SELECT visitor_id, json_extract(props,'$.referrer') AS referrer,
-                ROW_NUMBER() OVER (PARTITION BY visitor_id ORDER BY ts ASC) AS rn
-           FROM events
-          WHERE event = 'pageview' AND ts >= ? AND ts <= ?
-       )
-       SELECT a.visitor_id, a.first_ts, a.last_ts, a.sessions, a.events,
-              l.ua, l.ip, f.page AS first_page, fp.referrer
-         FROM agg a
-         LEFT JOIN last_evt l  ON l.visitor_id  = a.visitor_id AND l.rn = 1
-         LEFT JOIN first_evt f ON f.visitor_id  = a.visitor_id AND f.rn = 1
-         LEFT JOIN first_pv fp ON fp.visitor_id = a.visitor_id AND fp.rn = 1
-        ORDER BY a.last_ts DESC`,
-    )
-    .all(from, to, from, to, from, to, from, to) as RawRow[]
-
-  let enriched = rawRows.map((r) => {
-    const dev = parseUA(r.ua)
-    return {
-      visitor_id: r.visitor_id,
-      first_ts: r.first_ts,
-      last_ts: r.last_ts,
-      sessions: r.sessions,
-      events: r.events,
-      ua: r.ua,
-      ip: r.ip,
-      first_page: r.first_page,
-      referrer: r.referrer,
-      browser: dev.browser,
-      os: dev.os,
-      device_type: dev.device_type,
-      channel: classifyChannel(r.referrer),
-    }
-  })
-
-  if (q) enriched = enriched.filter((r) => r.visitor_id.toLowerCase().includes(q.toLowerCase()))
-  if (browser) enriched = enriched.filter((r) => r.browser === browser)
-  if (os) enriched = enriched.filter((r) => r.os === os)
-  if (device_type) enriched = enriched.filter((r) => r.device_type === device_type)
-  if (channel) enriched = enriched.filter((r) => r.channel === channel)
-
-  const total = enriched.length
-  const offset = (page - 1) * size
-  const rows = enriched.slice(offset, offset + size)
-
-  // 同时返回各维度的 distinct 选项，方便前端 Select 渲染（基于过滤前的全集）
-  const distinctOf = (key: 'browser' | 'os' | 'device_type' | 'channel') =>
-    [...new Set(rawRows.map((r) => {
-      if (key === 'channel') return classifyChannel(r.referrer)
-      const d = parseUA(r.ua)
-      return d[key]
-    }))].sort()
-
+  db.transaction(() => {
+    activityRange('sessions',from,to)
+    db.exec(`DROP TABLE IF EXISTS temp.report_visitors;
+      CREATE TEMP TABLE report_visitors AS
+      WITH ranked AS (
+        SELECT s.*, f.ts AS first_ts,l.ts AS last_ts,p.ts AS pv_ts,
+          row_number() OVER (PARTITION BY s.visitor_id ORDER BY f.ts,s.first_id) AS first,
+          row_number() OVER (PARTITION BY s.visitor_id ORDER BY l.ts DESC,s.last_id) AS last,
+          row_number() OVER (PARTITION BY s.visitor_id ORDER BY p.ts IS NULL,p.ts,s.pv_id) AS first_pv
+          FROM temp.range_sessions s JOIN events f ON f.id=s.first_id
+          JOIN events l ON l.id=s.last_id LEFT JOIN events p ON p.id=s.pv_id
+      ), agg AS (
+        SELECT visitor_id,min(first_ts) AS first_ts,max(last_ts) AS last_ts,
+          count(DISTINCT session_id) AS sessions,sum(n) AS events,
+          max(CASE WHEN first=1 THEN first_id END) AS f,
+          max(CASE WHEN last=1 THEN last_id END) AS l,
+          max(CASE WHEN first_pv=1 THEN pv_id END) AS p
+          FROM ranked GROUP BY visitor_id
+      )
+      SELECT a.visitor_id,a.first_ts,a.last_ts,a.sessions,a.events,l.ua,l.ip,f.page AS first_page,
+         json_extract(p.props,'$.referrer') AS referrer,visitor_device(l.ua) AS device,
+         visitor_channel(json_extract(p.props,'$.referrer')) AS channel
+       FROM agg a JOIN events l ON l.id=a.l JOIN events f ON f.id=a.f LEFT JOIN events p ON p.id=a.p`)
+  })()
+  const columns = {
+    browser: "json_extract(device,'$.browser')", os: "json_extract(device,'$.os')",
+    device_type: "json_extract(device,'$.device_type')", channel: 'channel',
+  }
+  const filters: string[] = []
+  const params: string[] = []
+  for (const [key,value] of Object.entries({ browser, os, device_type, channel })) {
+    if (value) { filters.push(columns[key as keyof typeof columns] + ' = ?'); params.push(value) }
+  }
+  if (q) { filters.push('instr(lower(visitor_id),lower(?)) > 0'); params.push(q) }
+  const where = filters.length ? ' WHERE ' + filters.join(' AND ') : ''
+  const total = (db.prepare('SELECT COUNT(*) AS n FROM temp.report_visitors' + where).get(...params) as { n:number }).n
+  const rows = db.prepare(`SELECT visitor_id,first_ts,last_ts,sessions,events,ua,ip,first_page,referrer,channel,
+    ${columns.browser} AS browser,${columns.os} AS os,${columns.device_type} AS device_type
+    FROM temp.report_visitors ${where} ORDER BY last_ts DESC,visitor_id LIMIT ? OFFSET ?`)
+    .all(...params,size,(page-1)*size)
+  const distinctOf = (key: keyof typeof columns) => db.prepare(
+    `SELECT DISTINCT ${columns[key]} FROM temp.report_visitors ORDER BY 1`,
+  ).pluck().all()
   return c.json({
     range,
     from,

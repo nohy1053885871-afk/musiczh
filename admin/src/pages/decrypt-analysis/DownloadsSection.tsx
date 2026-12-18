@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../../lib/useReport'
+import { useEffect, useMemo, useState } from 'react'
 import { Space, Input, Select, Tag, Drawer, Descriptions, Typography, Button } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { CopyOutlined } from '@ant-design/icons'
@@ -45,7 +46,6 @@ export function DownloadsSection({ rq, reloadKey }: { rq: string; reloadKey: num
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<DownloadRow[]>([])
   const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(false)
   const [detail, setDetail] = useState<DownloadDetail | null>(null)
   const { message } = AntApp.useApp()
 
@@ -54,9 +54,8 @@ export function DownloadsSection({ rq, reloadKey }: { rq: string; reloadKey: num
     return k === 'range' ? { range: v } : Object.fromEntries(new URLSearchParams(rq))
   }, [rq])
 
-  const load = useCallback(() => {
-    setLoading(true)
-    api
+  const { loading, error, reload: retryReport } = useReport(
+    signal => api
       .downloads({
         ...queryParams,
         page,
@@ -65,12 +64,11 @@ export function DownloadsSection({ rq, reloadKey }: { rq: string; reloadKey: num
         kind: kind || undefined,
         ext: ext || undefined,
         q: q || undefined,
-      })
-      .then((d) => { setRows(d.rows); setTotal(d.total) })
-      .finally(() => setLoading(false))
-  }, [queryParams, page, type, kind, ext, q])
-
-  useEffect(() => { load() }, [load, reloadKey])
+      }, signal),
+    (d) => { setRows(d.rows); setTotal(d.total) },
+    [queryParams, page, type, kind, ext, q],
+    reloadKey,
+  )
   useEffect(() => { setPage(1) }, [type, kind, ext, q, rq])
 
   const openDetail = async (id: number) => {
@@ -117,7 +115,8 @@ export function DownloadsSection({ rq, reloadKey }: { rq: string; reloadKey: num
       ) },
   ]
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={retryReport} />
     <>
       <DataTableCard<DownloadRow>
         title={`下载日志（共 ${total} 条）`}
@@ -219,5 +218,6 @@ export function DownloadsSection({ rq, reloadKey }: { rq: string; reloadKey: num
         )}
       </Drawer>
     </>
+  </>
   )
 }

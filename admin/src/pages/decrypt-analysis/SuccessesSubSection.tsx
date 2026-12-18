@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../../lib/useReport'
+import { useEffect, useMemo, useState } from 'react'
 import { Space, Input, Select, Tag, Drawer, Descriptions, Button } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { api, type SuccessRow, type SuccessDetail } from '../../lib/api'
@@ -37,7 +38,6 @@ export function SuccessesSubSection({ rq, reloadKey }: { rq: string; reloadKey: 
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<SuccessRow[]>([])
   const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(false)
   const [detail, setDetail] = useState<SuccessDetail | null>(null)
 
   const queryParams = useMemo(() => {
@@ -45,9 +45,8 @@ export function SuccessesSubSection({ rq, reloadKey }: { rq: string; reloadKey: 
     return k === 'range' ? { range: v } : Object.fromEntries(new URLSearchParams(rq))
   }, [rq])
 
-  const load = useCallback(() => {
-    setLoading(true)
-    api
+  const { loading, error, reload: retryReport } = useReport(
+    signal => api
       .successes({
         ...queryParams,
         page,
@@ -55,12 +54,11 @@ export function SuccessesSubSection({ rq, reloadKey }: { rq: string; reloadKey: 
         stage: stage || undefined,
         ext: ext || undefined,
         q: q || undefined,
-      })
-      .then((d) => { setRows(d.rows); setTotal(d.total) })
-      .finally(() => setLoading(false))
-  }, [queryParams, page, stage, ext, q])
-
-  useEffect(() => { load() }, [load, reloadKey])
+      }, signal),
+    (d) => { setRows(d.rows); setTotal(d.total) },
+    [queryParams, page, stage, ext, q],
+    reloadKey,
+  )
   useEffect(() => { setPage(1) }, [stage, ext, q, rq])
 
   const columns: ColumnsType<SuccessRow> = [
@@ -88,7 +86,8 @@ export function SuccessesSubSection({ rq, reloadKey }: { rq: string; reloadKey: 
     setDetail(d)
   }
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={retryReport} />
     <>
       <DataTableCard<SuccessRow>
         title={`成功日志（共 ${total} 条）`}
@@ -147,5 +146,6 @@ export function SuccessesSubSection({ rq, reloadKey }: { rq: string; reloadKey: 
         )}
       </Drawer>
     </>
+  </>
   )
 }

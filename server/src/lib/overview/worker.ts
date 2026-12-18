@@ -1,3 +1,4 @@
+import { siteAccessAnalyticsStore } from '../siteAccessAnalytics.js'
 import { parentPort } from 'node:worker_threads'
 import db from '../../db.js'
 import { computeRawBundle } from './raw.js'
@@ -56,7 +57,7 @@ function compute(request: BundleRequest): OverviewBundle {
 parentPort.on('message', (message: WorkerRequest) => {
   let response: WorkerResponse
   try {
-    const result = message.operation === 'compute' ? compute(message.request) : catchUp(1)
+    const result = message.operation === 'compute' ? { ...compute(message.request), site_access: siteAccessAnalyticsStore.summarize(message.request.from, message.request.to) } : catchUp(1)
     response = { id: message.id, ok: true, result }
   } catch (error) {
     response = {

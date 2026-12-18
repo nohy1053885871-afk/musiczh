@@ -60,6 +60,7 @@ export class ApiError extends Error {
 }
 
 const BASE = '/api'
+export const refreshedReports = new WeakSet<AbortSignal>()
 
 async function request<T = unknown>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
@@ -67,11 +68,23 @@ async function request<T = unknown>(path: string, init?: RequestInit): Promise<T
   if (!isFormData && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
-  const res = await fetch(`${BASE}${path}`, {
+  if (/^\/admin\/(stats|visitors|uploads|downloads|successes|failures)(?:[/?]|$)/.test(path)) {
+    headers.set('Prefer', 'respond-async')
+    if ((init?.signal && refreshedReports.has(init.signal)) || path.includes('refresh=1')) {
+      headers.set('Cache-Control', 'no-cache')
+    }
+  }
+  const fetchOnce = () => fetch(`${BASE}${path}`, {
     ...init,
     credentials: 'same-origin',
     headers,
   })
+  let res = await fetchOnce()
+  headers.delete('Cache-Control')
+  while (res.status === 202 && res.headers.has('Retry-After')) {
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    res = await fetchOnce()
+  }
   if (res.status === 401) throw new UnauthorizedError()
   if (!res.ok) {
     let detail: unknown = undefined
@@ -175,46 +188,46 @@ export const api = {
       `/admin/stats/overview-bundle?${rangeQuery}${refresh ? '&refresh=1' : ''}`,
       { signal },
     ),
-  perf: (rangeQuery: string) => request<PerfResp>(`/admin/stats/perf?${rangeQuery}`),
-  perfTimeseries: (rangeQuery: string) => request<PerfTimeseriesResp>(`/admin/stats/perf-timeseries?${rangeQuery}`),
+  perf: (rangeQuery: string, signal?: AbortSignal) => request<PerfResp>(`/admin/stats/perf?${rangeQuery}`, { signal }),
+  perfTimeseries: (rangeQuery: string, signal?: AbortSignal) => request<PerfTimeseriesResp>(`/admin/stats/perf-timeseries?${rangeQuery}`, { signal }),
   funnel: (rangeQuery: string) => request<FunnelResp>(`/admin/stats/funnel?${rangeQuery}`),
-  buttons: (rangeQuery: string) => request<ButtonsResp>(`/admin/stats/buttons?${rangeQuery}`),
+  buttons: (rangeQuery: string, signal?: AbortSignal) => request<ButtonsResp>(`/admin/stats/buttons?${rangeQuery}`, { signal }),
   timeseries: (rangeQuery: string, metric: string) =>
     request<TimeseriesResp>(`/admin/stats/timeseries?${rangeQuery}&metric=${metric}`),
-  formatDistribution: (rangeQuery: string) =>
-    request<FormatDistributionResp>(`/admin/stats/format-distribution?${rangeQuery}`),
+  formatDistribution: (rangeQuery: string, signal?: AbortSignal) =>
+    request<FormatDistributionResp>(`/admin/stats/format-distribution?${rangeQuery}`, { signal }),
   devices: (rangeQuery: string) => request<DevicesResp>(`/admin/stats/devices?${rangeQuery}`),
 
   failures: (params: {
     page?: number; size?: number; stage?: string; code?: string;
     q?: string; ext?: string; from?: number; to?: number; range?: string
-  }) => request<FailuresResp>(`/admin/failures?${buildQuery(params)}`),
+  }, signal?: AbortSignal) => request<FailuresResp>(`/admin/failures?${buildQuery(params)}`, { signal }),
   failureDetail: (id: number) => request<FailureDetail>(`/admin/failures/${id}`),
   successes: (params: {
     page?: number; size?: number; stage?: string;
     q?: string; ext?: string; from?: number; to?: number; range?: string
-  }) => request<SuccessesResp>(`/admin/successes?${buildQuery(params)}`),
+  }, signal?: AbortSignal) => request<SuccessesResp>(`/admin/successes?${buildQuery(params)}`, { signal }),
   successDetail: (id: number) => request<SuccessDetail>(`/admin/successes/${id}`),
   visitors: (params: {
     page?: number; size?: number; q?: string;
     browser?: string; os?: string; device_type?: string; channel?: string;
     from?: number; to?: number; range?: string
-  }) => request<VisitorsResp>(`/admin/visitors?${buildQuery(params)}`),
+  }, signal?: AbortSignal) => request<VisitorsResp>(`/admin/visitors?${buildQuery(params)}`, { signal }),
   visitorDetail: (id: string) => request<VisitorDetail>(`/admin/visitors/${encodeURIComponent(id)}`),
   uploads: (params: {
     page?: number; size?: number; type?: 'attempt' | 'reject';
     reason?: string; status?: UploadStatus; ext?: string; q?: string;
     from?: number; to?: number; range?: string
-  }) => request<UploadsResp>(`/admin/uploads?${buildQuery(params)}`),
+  }, signal?: AbortSignal) => request<UploadsResp>(`/admin/uploads?${buildQuery(params)}`, { signal }),
   uploadDetail: (id: number) => request<UploadDetail>(`/admin/uploads/${id}`),
-  uploadsTimeseries: (rangeQuery: string) =>
-    request<UploadsTimeseriesResp>(`/admin/uploads/timeseries?${rangeQuery}`),
-  uploadsByFormat: (rangeQuery: string) =>
-    request<UploadsByFormatResp>(`/admin/uploads/by-format?${rangeQuery}`),
+  uploadsTimeseries: (rangeQuery: string, signal?: AbortSignal) =>
+    request<UploadsTimeseriesResp>(`/admin/uploads/timeseries?${rangeQuery}`, { signal }),
+  uploadsByFormat: (rangeQuery: string, signal?: AbortSignal) =>
+    request<UploadsByFormatResp>(`/admin/uploads/by-format?${rangeQuery}`, { signal }),
   downloads: (params: {
     page?: number; size?: number; type?: 'done' | 'fail';
     kind?: 'single' | 'all_separate' | 'zip';
     ext?: string; q?: string; from?: number; to?: number; range?: string
-  }) => request<DownloadsResp>(`/admin/downloads?${buildQuery(params)}`),
+  }, signal?: AbortSignal) => request<DownloadsResp>(`/admin/downloads?${buildQuery(params)}`, { signal }),
   downloadDetail: (id: number) => request<DownloadDetail>(`/admin/downloads/${id}`),
 }

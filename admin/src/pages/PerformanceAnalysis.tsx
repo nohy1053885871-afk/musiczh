@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../lib/useReport'
+import { useMemo, useState } from 'react'
 import { Row, Col, Card, Statistic, Table, Button, Space, Typography, Tooltip as AntTooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { ReloadOutlined, InfoCircleOutlined } from '@ant-design/icons'
@@ -37,17 +38,14 @@ export function PerformanceAnalysisPage() {
   const reload = () => setReloadKey((k) => k + 1)
 
   const [perf, setPerf] = useState<PerfResp | null>(null)
-  const [loading, setLoading] = useState(false)
 
-  useEffect(() => {
-    let alive = true
-    setLoading(true)
-    api
-      .perf(rq)
-      .then((d) => { if (alive) setPerf(d) })
-      .finally(() => { if (alive) setLoading(false) })
-    return () => { alive = false }
-  }, [rq, reloadKey])
+  const { loading, error, reload: retryReport } = useReport(
+    signal => api
+      .perf(rq, signal),
+    (d) => { setPerf(d) },
+    [rq],
+    reloadKey,
+  )
 
   const pf = perf?.per_file
   const pm = perf?.per_mb
@@ -62,7 +60,8 @@ export function PerformanceAnalysisPage() {
     { title: '转码样本数', dataIndex: 'transcode_n', key: 'transcode_n', align: 'right', render: (v) => v ?? 0 },
   ]
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={retryReport} />
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
         <div>
@@ -71,7 +70,7 @@ export function PerformanceAnalysisPage() {
             解密 / 转码耗时（仅统计成功的解密 / 转码）。单位毫秒；每 MB 按各阶段实际处理量计
           </Text>
         </div>
-        <Space>
+        <Space wrap className="report-range-controls">
           <AppRangePicker value={range} onChange={setRange} />
           <Button icon={<ReloadOutlined />} onClick={reload} loading={loading}>刷新</Button>
         </Space>
@@ -189,5 +188,6 @@ export function PerformanceAnalysisPage() {
         />
       </Card>
     </div>
+  </>
   )
 }
