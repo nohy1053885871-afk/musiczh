@@ -10,6 +10,7 @@
 
 | # | 主题 | 日期 | 文件 |
 |---|---|---|---|
+| #27 | 后台 v0.4.26 / API v0.4.19 查询与汇总 | 2026-12-19 | [27-admin-v0.4.26-analytics-performance-20261219.md](27-admin-v0.4.26-analytics-performance-20261219.md) |
 | #26 | v0.8.19 打赏二维码预加载 | 2026-12-04 | [26-v0.8.19-footer-qr-preload-20261204.md](26-v0.8.19-footer-qr-preload-20261204.md) |
 | #25 | v0.8.18 ZIP 内存错误提示与分批下载引导 | 2026-10-17 | [25-v0.8.18-zip-memory-guidance-20261017.md](25-v0.8.18-zip-memory-guidance-20261017.md) |
 | #24 | v0.8.17 空态页脚吸底与备案样式 | 2026-10-14 | [24-v0.8.17-sticky-footer-layout-20261014.md](24-v0.8.17-sticky-footer-layout-20261014.md) |

@@ -12,8 +12,8 @@
 - 旧域应急运营后台：https://sleepno.cn/admin（仅项目主登录，账号在 server `.env` 里 seed）
 - GitHub：https://github.com/nohy1053885871-afk/musiczh
 - 当前开发版本：v0.8.19（运营后台 v0.4.26，API v0.4.19）
-- 当前生产版本：Cloudflare/阿里云主站 v0.8.19 · 运营后台 v0.4.25 · API v0.4.18
-- 上线状态：Cloudflare/阿里云用户端 v0.8.19 ✅ · Cloudflare/阿里云运营后台 v0.4.25 ✅ · API v0.4.18 ✅
+- 当前生产版本：Cloudflare/阿里云主站 v0.8.19 · 运营后台 v0.4.26 · API v0.4.19
+- 上线状态：Cloudflare/阿里云用户端 v0.8.19 ✅ · Cloudflare/阿里云运营后台 v0.4.26 ✅ · API v0.4.19 ✅
 
 > 部署 / 升级 / 运维步骤见本地 [DEPLOY.md](DEPLOY.md)（不进 git）。
 > 双域名生产拓扑、共享状态与故障边界的唯一事实源见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
@@ -234,7 +234,8 @@ iOS 6 软拟物复古风（Light Skeuomorphic），详见 [DESIGN_SPEC.md](DESIG
 - [ ] KGM/QMC 封面"搜图回填"：这两类容器不带 albumPic URL（封面只在解密产物自带 ID3/FLAC 标签里），要给无封面文件补图只能按 标题+歌手 或 QQ songId（qmc.ts 已能解出、未用）查外部 API——需先评估搜索 API 的 CORS / 是否要后端代理 / 匹配准确性 / 隐私（下期候选）
 - [ ] QMC 新版 STag 文件长期方案：v0.6.0 仅引导用旧版重下；未来若有官方/社区的离线 ekey 获取通道可考虑接入
 - [ ] QQ 旧版安装包定期复查 sha256（docs/QQ_INSTALLER_SHA256.md，物理目录 `/www/wwwroot/musiczh-downloads/`），确保服务器 /downloads/ 未被替换；建议每月外网 curl 一次
-- [ ] 运营后台：admin/dist 主 chunk 618KB，按页面 lazy load Recharts（下期候选）
+- [ ] 生产数据库备份容量：2026-12-19 核实自动物理备份自 10 月 2 日后持续失败；已生成发布保护逻辑备份，需恢复每日成功备份。
+- [ ] 运营后台：近 30 天访客日志冷查询仍约 21 秒，继续优化明细聚合及真实流量下的性能。
 - [ ] 后端：失败堆积告警邮件（达到阈值通知项目主）
 - [ ] 2026-07 评估：若 1-2 月内「上传文件总数（旧口径）」与新口径偏差稳定收敛，移除观察卡片 + 后端 upload_files_legacy 字段（v0.4.3 引入）
 
@@ -242,17 +243,17 @@ iOS 6 软拟物复古风（Light Skeuomorphic），详见 [DESIGN_SPEC.md](DESIG
 
 > 更早的历史版本归档在 [CHANGELOG.md](CHANGELOG.md)，按需 Read。写新版本时：本节累计到 3 个就把最旧的一段挪进 CHANGELOG.md，保持本节常驻只 2 个版本。
 
+### 运营后台 v0.4.26 / API v0.4.19 · 20261219 上线
+
+- 全运营后台重报表隔离、异步轮询、按日汇总和无效查询取消，历史 309 个自然日回填完成；统一查询与数据存储规范。
+- 生产全年性能趋势、解密格式分布和上传格式拆解均通过双域一致性 smoke，后台与 API 从合并提交 `68410ea10fc2` 发布。
+- 生产数据库已有 11GB，自动物理备份容量不足。发布保护逻辑归档已通过行数、CRC、SHA-256 与样本恢复校验。完整恢复、日常备份恢复和长区间性能观察见[复盘 #27](docs/retrospectives/27-admin-v0.4.26-analytics-performance-20261219.md)。
+
 ### v0.8.19 / 运营后台 v0.4.25 / API v0.4.18 · 20261204 上线
 
 - 打赏功能启用时，首页加载完成后以低优先级请求二维码。用户提前打开可立即加载，桌面与触屏在各自布局内反复展开时复用图片。
 - 正式主域桌面与窄屏均验证首页 load 结束后才请求二维码，首次展开后请求总数均为 1。两域图片哈希一致。发布证据见[复盘 #26](docs/retrospectives/26-v0.8.19-footer-qr-preload-20261204.md)。
 
-### v0.8.18 / 运营后台 v0.4.25 / API v0.4.18 · 20261017 上线
-
-- **ZIP 内存错误可理解化**：识别 JSZip 抛出的 `Array buffer allocation failed`、`ArrayBuffer` 分配失败与常见 OOM 文案，明确告诉用户浏览器可用内存不足，不再直接展示底层英文异常
-- **可执行规避路径**：优先引导改用“下载全部”逐个下载；仍需 ZIP 时，提示清空列表后减少每批音频文件的数量或总大小并分批打包。未知 ZIP 异常也提供相同方向的通用处理建议，原始错误继续进入 `ZIP_FAILED` 失败埋点
-- **边界**：本版只修提示与处理建议，没有改变 JSZip `generateAsync` 整包驻留内存的结构性峰值；无新按钮、异步流程、事件名、后台或 API 改动
-- **发布证据**：PR #97 合并提交 `4028aaedc2c9`，PR CI `39004814516`、合并后 Cloudflare 校验 `39004891140`、阿里云用户端 `39004891100` 成功；Cloudflare Worker `f567aa07-e1cb-4738-9901-5986b71ad6d2`。主域/后台/API、旧域 307/后台/API、源站匿名 403、`www` 301、双端 v0.8.18 部署清单或 bundle 文案均通过。标签 `user-v0.8.18`、`cloudflare-v0.8.18` 指向功能合并提交
 
 # 通用
 - 优先选择编辑而非重写整个文件
