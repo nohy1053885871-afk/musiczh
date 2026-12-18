@@ -229,3 +229,9 @@ CREATE INDEX IF NOT EXISTS idx_site_access_events_event_ts
   ON site_access_events(event, ts);
 CREATE INDEX IF NOT EXISTS idx_site_access_events_ts
   ON site_access_events(ts);
+
+-- 保留期切过的自然日直接读当前原始记录，避免旧汇总包含已删除的事件。
+CREATE TABLE IF NOT EXISTS analytics_retention (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  raw_before INTEGER NOT NULL
+);

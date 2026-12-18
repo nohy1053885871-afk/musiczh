@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../../../lib/useReport'
+import { useMemo, useState } from 'react'
 import { Card, Empty, Space, Tag, Typography, Button } from 'antd'
 import {
   CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -82,15 +83,14 @@ function buildSeries(points: UploadsTimeseriesPoint[], selected: MetricKey[]): C
 
 export function UploadsTrendChart({ rq, reloadKey }: { rq: string; reloadKey: number }) {
   const [points, setPoints] = useState<UploadsTimeseriesPoint[]>([])
-  const [loading, setLoading] = useState(false)
   const [selected, setSelected] = useState<MetricKey[]>(DEFAULT_SELECTED)
 
-  useEffect(() => {
-    setLoading(true)
-    api.uploadsTimeseries(rq)
-      .then((d) => setPoints(d.points))
-      .finally(() => setLoading(false))
-  }, [rq, reloadKey])
+  const { loading, error, reload: retryReport } = useReport(
+    signal => api.uploadsTimeseries(rq, signal),
+    (d) => setPoints(d.points),
+    [rq],
+    reloadKey,
+  )
 
   const data = useMemo(() => buildSeries(points, selected), [points, selected])
 
@@ -102,7 +102,8 @@ export function UploadsTrendChart({ rq, reloadKey }: { rq: string; reloadKey: nu
   const hasCount = selected.some((m) => METRICS.find((x) => x.v === m)!.group === 'count')
   const hasPct = selected.some((m) => METRICS.find((x) => x.v === m)!.group === 'pct')
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={retryReport} />
     <Card
       title="上传趋势"
       extra={<Text type="secondary" style={{ fontSize: 12 }}>{loading ? '加载中…' : `已选 ${selected.length} / 10 项`}</Text>}
@@ -199,5 +200,6 @@ export function UploadsTrendChart({ rq, reloadKey }: { rq: string; reloadKey: nu
         )}
       </div>
     </Card>
+  </>
   )
 }

@@ -1,32 +1,18 @@
-import db from '../db.js'
+import { fork, type ChildProcess } from 'node:child_process'
 
-const ONE_DAY_MS = 86_400_000
+let task: ChildProcess | undefined
 
-function getRetentionDays(): number {
-  const v = Number(process.env.RETENTION_DAYS ?? 365)
-  return Number.isFinite(v) && v > 0 ? Math.floor(v) : 365
-}
-
-export function runRetention(): {
-  events_deleted: number
-  failures_deleted: number
-  site_access_events_deleted: number
-} {
-  const days = getRetentionDays()
-  const cutoff = Date.now() - days * ONE_DAY_MS
-  const e = db.prepare('DELETE FROM events WHERE ts < ?').run(cutoff)
-  const f = db.prepare('DELETE FROM failures WHERE ts < ?').run(cutoff)
-  const s = db.prepare('DELETE FROM site_access_events WHERE ts < ?').run(cutoff)
-  console.log(
-    `[retention] cutoff=${new Date(cutoff).toISOString()} (${days}d), ` +
-    `events deleted=${e.changes}, failures deleted=${f.changes}, ` +
-    `site access events deleted=${s.changes}`,
-  )
-  return {
-    events_deleted: e.changes as number,
-    failures_deleted: f.changes as number,
-    site_access_events_deleted: s.changes as number,
-  }
+export function runRetention() {
+  if (task) return
+  const source = import.meta.url.endsWith('.ts')
+  task = fork(new URL(source ? '../scripts/expireEvents.ts' : '../scripts/expireEvents.js', import.meta.url), [], {
+    execArgv: source ? ['--import','tsx'] : [], stdio:['ignore','inherit','inherit','ipc'],
+  })
+  task.once('error', error => console.error('[retention]',error))
+  task.once('exit', code => {
+    task = undefined
+    if (code) console.error('[retention] exited',code)
+  })
 }
 
 // 计算"下一个 03:00"的延迟毫秒数

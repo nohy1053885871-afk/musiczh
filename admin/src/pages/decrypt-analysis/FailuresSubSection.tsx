@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../../lib/useReport'
+import { useEffect, useMemo, useState } from 'react'
 import { Space, Input, Select, Tag, Drawer, Descriptions, Typography, Button, App as AntApp } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { CopyOutlined } from '@ant-design/icons'
@@ -43,7 +44,6 @@ export function FailuresSubSection({ rq, reloadKey }: { rq: string; reloadKey: n
   const [rows, setRows] = useState<FailureRow[]>([])
   const [total, setTotal] = useState(0)
   const [codeAgg, setCodeAgg] = useState<{ error_code: string | null; n: number }[]>([])
-  const [loading, setLoading] = useState(false)
   const [detail, setDetail] = useState<FailureDetail | null>(null)
   const { message } = AntApp.useApp()
 
@@ -52,9 +52,8 @@ export function FailuresSubSection({ rq, reloadKey }: { rq: string; reloadKey: n
     return k === 'range' ? { range: v } : Object.fromEntries(new URLSearchParams(rq))
   }, [rq])
 
-  const load = useCallback(() => {
-    setLoading(true)
-    api
+  const { loading, error, reload: retryReport } = useReport(
+    signal => api
       .failures({
         ...queryParams,
         page,
@@ -63,12 +62,11 @@ export function FailuresSubSection({ rq, reloadKey }: { rq: string; reloadKey: n
         code: code || undefined,
         ext: ext || undefined,
         q: q || undefined,
-      })
-      .then((d) => { setRows(d.rows); setTotal(d.total); setCodeAgg(d.code_agg) })
-      .finally(() => setLoading(false))
-  }, [queryParams, page, stage, code, ext, q])
-
-  useEffect(() => { load() }, [load, reloadKey])
+      }, signal),
+    (d) => { setRows(d.rows); setTotal(d.total); setCodeAgg(d.code_agg) },
+    [queryParams, page, stage, code, ext, q],
+    reloadKey,
+  )
   useEffect(() => { setPage(1) }, [stage, code, ext, q, rq])
 
   const codeOptions = useMemo(
@@ -127,7 +125,8 @@ export function FailuresSubSection({ rq, reloadKey }: { rq: string; reloadKey: n
     }
   }
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={retryReport} />
     <>
       <DataTableCard<FailureRow>
         title={`失败日志（共 ${total} 条）`}
@@ -209,5 +208,6 @@ export function FailuresSubSection({ rq, reloadKey }: { rq: string; reloadKey: n
         )}
       </Drawer>
     </>
+  </>
   )
 }

@@ -1,15 +1,15 @@
+import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, Outlet } from 'react-router-dom'
 import { Layout, Menu, Button, Space, Typography } from 'antd'
 import { LineChartOutlined, BarChartOutlined, FileTextOutlined, SettingOutlined, LogoutOutlined, UserOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { AuthProvider, useAuth } from './lib/auth'
-import { LoginPage } from './pages/Login'
-import { OverviewPage } from './pages/Overview'
-import { PerformanceAnalysisPage } from './pages/PerformanceAnalysis'
-import { ButtonsPage } from './pages/Buttons'
-import { DecryptAnalysisPage } from './pages/DecryptAnalysis'
-import { VisitorsPage } from './pages/Visitors'
-import { SettingsPage } from './pages/Settings'
-import type { ReactNode } from 'react'
+const LoginPage = lazy(() => import('./pages/Login').then(module => ({ default: module.LoginPage })))
+const OverviewPage = lazy(() => import('./pages/Overview').then(module => ({ default: module.OverviewPage })))
+const PerformanceAnalysisPage = lazy(() => import('./pages/PerformanceAnalysis').then(module => ({ default: module.PerformanceAnalysisPage })))
+const ButtonsPage = lazy(() => import('./pages/Buttons').then(module => ({ default: module.ButtonsPage })))
+const DecryptAnalysisPage = lazy(() => import('./pages/DecryptAnalysis').then(module => ({ default: module.DecryptAnalysisPage })))
+const VisitorsPage = lazy(() => import('./pages/Visitors').then(module => ({ default: module.VisitorsPage })))
+const SettingsPage = lazy(() => import('./pages/Settings').then(module => ({ default: module.SettingsPage })))
 
 const { Header, Content } = Layout
 const { Text } = Typography
@@ -27,6 +27,7 @@ export default function App() {
   return (
     <BrowserRouter basename="/admin">
       <AuthProvider>
+        <Suspense fallback={<Text>加载中…</Text>}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
@@ -40,6 +41,7 @@ export default function App() {
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </AuthProvider>
     </BrowserRouter>
   )

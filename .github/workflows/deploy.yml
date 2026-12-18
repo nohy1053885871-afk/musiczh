@@ -183,7 +183,7 @@ jobs:
     name: 部署运营后台前端
     needs: detect-changes
     if: |
-      (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-changes.outputs.admin == 'true') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.detect-changes.outputs.admin == 'true' && needs.detect-changes.outputs.server != 'true') ||
       (github.event_name == 'workflow_dispatch' && (inputs.target == 'admin' || inputs.target == 'all')) ||
       startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest

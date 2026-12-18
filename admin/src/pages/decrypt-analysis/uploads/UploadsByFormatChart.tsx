@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../../../lib/useReport'
+import { useMemo, useState } from 'react'
 import { Card, Empty, Space, Tag, Typography, Button } from 'antd'
 import {
   CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -111,16 +112,15 @@ const ALL_EXTS = [
 export function UploadsByFormatChart({ rq, reloadKey }: { rq: string; reloadKey: number }) {
   const [points, setPoints] = useState<UploadsByFormatPoint[]>([])
   const [exts, setExts] = useState<string[]>([])
-  const [loading, setLoading] = useState(false)
   const [selExts, setSelExts] = useState<string[]>(DEFAULT_EXTS)
   const [selMetrics, setSelMetrics] = useState<MetricKey[]>(DEFAULT_METRICS)
 
-  useEffect(() => {
-    setLoading(true)
-    api.uploadsByFormat(rq)
-      .then((d) => { setPoints(d.points); setExts(d.exts) })
-      .finally(() => setLoading(false))
-  }, [rq, reloadKey])
+  const { loading, error, reload: retryReport } = useReport(
+    signal => api.uploadsByFormat(rq, signal),
+    (d) => { setPoints(d.points); setExts(d.exts) },
+    [rq],
+    reloadKey,
+  )
 
   // 时间窗口内有数据的格式优先展示在 tag 列表前面
   const orderedExts = useMemo(() => {
@@ -144,7 +144,8 @@ export function UploadsByFormatChart({ rq, reloadKey }: { rq: string; reloadKey:
   const hasPct = series.some((s) => s.group === 'pct')
   const totalSeries = series.length
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={retryReport} />
     <Card
       title="按格式维度拆解（时间趋势）"
       extra={
@@ -247,5 +248,6 @@ export function UploadsByFormatChart({ rq, reloadKey }: { rq: string; reloadKey:
         )}
       </div>
     </Card>
+  </>
   )
 }

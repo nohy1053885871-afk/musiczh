@@ -1,3 +1,6 @@
+import { reportLogPath } from './lib/reports/logPath.js'
+import { startReportMaintenance } from './lib/reports/maintenance.js'
+import { reportGateway } from './lib/reports/gateway.js'
 import 'dotenv/config'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
@@ -6,12 +9,6 @@ import { serve } from '@hono/node-server'
 
 import trackRouter from './routes/track.js'
 import adminAuth from './routes/adminAuth.js'
-import adminStats from './routes/adminStats.js'
-import adminFailures from './routes/adminFailures.js'
-import adminSuccesses from './routes/adminSuccesses.js'
-import adminVisitors from './routes/adminVisitors.js'
-import adminUploads from './routes/adminUploads.js'
-import adminDownloads from './routes/adminDownloads.js'
 import adminOverview from './routes/adminOverview.js'
 import adminFeatureFlags from './routes/adminFeatureFlags.js'
 import adminFooterHoverCard from './routes/adminFooterHoverCard.js'
@@ -35,7 +32,15 @@ app.use('*', cloudflareOriginGate)
 // sleepno.cn nginx Lua 请求策略；放在 logger 前，避免每个静态资源产生一条 API 日志。
 // 同一内部接口依次判定旧域临时跳转与既有 IP 访问控制。
 app.route('/internal/site-access-check', internalSiteAccess)
-app.use('*', logger())
+const logRequest = logger()
+app.use('*', async (c, next) => {
+  if (!c.req.path.startsWith('/api/admin/')) return logRequest(c, next)
+  const path = reportLogPath(new URL(c.req.url))
+  const start = performance.now()
+  console.log('<--', c.req.method, path)
+  await next()
+  console.log('-->', c.req.method, path, c.res.status, Math.round(performance.now() - start) + 'ms')
+})
 
 const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? '')
   .split(',')
@@ -70,12 +75,7 @@ app.route('/api/track', trackRouter)
 // 管理后台 API
 app.route('/api/admin', adminAuth)
 app.route('/api/admin/stats', adminOverview)
-app.route('/api/admin/stats', adminStats)
-app.route('/api/admin/failures', adminFailures)
-app.route('/api/admin/successes', adminSuccesses)
-app.route('/api/admin/visitors', adminVisitors)
-app.route('/api/admin/uploads', adminUploads)
-app.route('/api/admin/downloads', adminDownloads)
+app.route('/api/admin', reportGateway)
 app.route('/api/admin/feature-flags', adminFeatureFlags)
 app.route('/api/admin/footer-hover-card', adminFooterHoverCard)
 app.route('/api/admin/site-access', adminSiteAccess)
@@ -84,8 +84,9 @@ app.route('/api/admin/site-access', adminSiteAccess)
 runRetention()
 startRetentionCron()
 startOverviewRollupTimer()
+startReportMaintenance()
 
 const port = Number(process.env.PORT ?? 8787)
-serve({ fetch: app.fetch, port }, (info) => {
+serve({ fetch: app.fetch, port, hostname: process.env.LISTEN_HOST }, (info) => {
   console.log(`[server] listening on http://127.0.0.1:${info.port}`)
 })

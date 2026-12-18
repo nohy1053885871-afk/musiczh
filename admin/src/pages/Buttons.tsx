@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../lib/useReport'
+import { useMemo, useState } from 'react'
 import { Card, Input, Space, Typography, Button } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
@@ -30,17 +31,15 @@ function browserFamilyLabel(family: string): string {
 export function ButtonsPage() {
   const [range, setRange] = useState<Range>(DEFAULT_RANGE)
   const [data, setData] = useState<ButtonsResp | null>(null)
-  const [loading, setLoading] = useState(false)
   const [keyword, setKeyword] = useState('')
 
   const rq = useMemo(() => rangeQueryString(range), [range])
 
-  const reload = useCallback(() => {
-    setLoading(true)
-    api.buttons(rq).then(setData).finally(() => setLoading(false))
-  }, [rq])
-
-  useEffect(() => { reload() }, [reload])
+  const { loading, error, reload } = useReport(
+    signal => api.buttons(rq, signal),
+    setData,
+    [rq],
+  )
 
   const lowered = keyword.trim().toLowerCase()
   const matches = (event: string) => {
@@ -96,7 +95,8 @@ export function ButtonsPage() {
     { title: '关闭 UV', dataIndex: 'close_uv', key: 'close_uv', align: 'right', width: 90 },
   ]
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={reload} />
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
         <div>
@@ -105,7 +105,7 @@ export function ButtonsPage() {
             各按钮的曝光与点击 PV / UV，以及对应 CTR
           </Text>
         </div>
-        <Space>
+        <Space wrap className="report-range-controls">
           <AppRangePicker value={range} onChange={setRange} />
           <Button icon={<ReloadOutlined />} onClick={reload} loading={loading}>刷新</Button>
         </Space>
@@ -190,5 +190,6 @@ export function ButtonsPage() {
         loading={loading}
       />
     </div>
+  </>
   )
 }

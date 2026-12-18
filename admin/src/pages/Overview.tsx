@@ -62,7 +62,7 @@ export function OverviewPage() {
             站点流量、打赏浮层曝光及人维度、件维度核心指标
           </Text>
         </div>
-        <Space wrap size={[8, 8]}>
+        <Space wrap className="report-range-controls" size={[8, 8]}>
           <AppRangePicker value={range} onChange={setRange} />
           <Button icon={<ReloadOutlined />} onClick={() => void loadBundle(true)} loading={loading}>刷新</Button>
         </Space>

@@ -105,6 +105,8 @@ fallback。API 代理失败必须返回明确的 502/503/504，不能回退成 `
 
 ## 5. 数据与统计口径
 
+运营报表和派生数据的设计、执行隔离、保留期、性能验收及回滚要求统一维护在[运营数据存储与查询规范](ADMIN_ANALYTICS_STANDARD.md)。两个域名共用同一套汇总与游标。
+
 - 主站 SDK 使用相对地址 `/api/track`，事件由当前域名的同源 API 入口送入同一 SQLite。
 - `visitor_id` 存在 `localStorage._sleepno_vid`，`session_id` 和重试队列也按 Origin
   隔离。上线双域名后，后台汇总的总 UV 是“各域名浏览器 ID 的并集”，不是自然人去重。

@@ -2,29 +2,31 @@ import { Hono } from 'hono'
 import { getOverviewBundle } from '../lib/overview/client.js'
 import { requireAdmin } from '../middleware/auth.js'
 import { parseTimeRange } from '../lib/timeRange.js'
-import { siteAccessAnalyticsStore } from '../lib/siteAccessAnalytics.js'
 
 const adminOverview = new Hono()
 adminOverview.use('*', requireAdmin)
 
 adminOverview.get('/overview-bundle', async (c) => {
   const { from, to, range } = parseTimeRange(c)
-  const refresh = c.req.query('refresh') === '1'
+  const asyncRead = c.req.header('prefer') === 'respond-async'
+  const refresh = c.req.query('refresh') === '1' && (!asyncRead || c.req.header('cache-control') === 'no-cache')
   const fromQuery = c.req.query('from')
   const toQuery = c.req.query('to')
   const cacheKey = fromQuery || toQuery
     ? `custom:${from}:${to}`
     : `preset:${range}`
   try {
-    const bundle = await getOverviewBundle(
+    const task = getOverviewBundle(
       { from, to, range },
       { cacheKey, refresh },
     )
+    let timer: NodeJS.Timeout | undefined
+    const bundle = await (asyncRead ? Promise.race([
+      task, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null),1200) }),
+    ]) : task).finally(() => clearTimeout(timer))
+    if (!bundle) return c.json({ status:'processing' },202,{ 'Retry-After':'1' })
     const serializeStarted = performance.now()
-    const body = JSON.stringify({
-      ...bundle,
-      site_access: siteAccessAnalyticsStore.summarize(from, to),
-    })
+    const body = JSON.stringify(bundle)
     console.log(JSON.stringify({
       type: 'overview_bundle_serialize', key: cacheKey,
       serialization_ms: Math.round(performance.now() - serializeStarted),

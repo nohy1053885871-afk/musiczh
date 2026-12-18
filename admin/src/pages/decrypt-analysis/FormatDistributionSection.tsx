@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useReport, ReportFailure } from '../../lib/useReport'
+import { useState } from 'react'
 import { Card, Row, Col, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { api, type FormatDistributionResp } from '../../lib/api'
@@ -13,14 +14,13 @@ type FormatRow = { ext: string; total: number; success: number; fail: number; pc
 
 export function FormatDistributionSection({ rq, reloadKey }: { rq: string; reloadKey: number }) {
   const [data, setData] = useState<FormatDistributionResp | null>(null)
-  const [loading, setLoading] = useState(false)
 
-  const load = useCallback(() => {
-    setLoading(true)
-    api.formatDistribution(rq).then(setData).finally(() => setLoading(false))
-  }, [rq])
-
-  useEffect(() => { load() }, [load, reloadKey])
+  const { loading, error, reload: retryReport } = useReport(
+    signal => api.formatDistribution(rq, signal),
+    setData,
+    [rq],
+    reloadKey,
+  )
 
   const totalAll = (data?.rows ?? []).reduce((s, r) => s + r.total, 0)
   const tableRows: FormatRow[] = (data?.rows ?? []).map((r) => ({
@@ -44,7 +44,8 @@ export function FormatDistributionSection({ rq, reloadKey }: { rq: string; reloa
     { title: '占比', dataIndex: 'pct', key: 'pct', align: 'right', width: 100 },
   ]
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={retryReport} />
     <Card title="上传文件格式分布" loading={loading}>
       <Row gutter={[16, 16]}>
         <Col xs={24} md={10}>
@@ -75,5 +76,6 @@ export function FormatDistributionSection({ rq, reloadKey }: { rq: string; reloa
         </Col>
       </Row>
     </Card>
+  </>
   )
 }

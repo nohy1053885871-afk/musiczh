@@ -1,3 +1,4 @@
+import { reportRows } from '../lib/reports/daily.js'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import db from '../db.js'
@@ -142,7 +143,7 @@ adminUploads.get('/', (c) => {
                 json_extract(props,'$.file_size')     AS file_size,
                 json_extract(props,'$.reject_reason') AS reject_reason
          FROM events ${whereSql}
-         ORDER BY ts DESC LIMIT ? OFFSET ?
+         ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?
        )
        SELECT b.*, ${PIPELINE_STATUS_SQL} AS pipeline_status,
               (SELECT SUM(CASE WHEN d.event = 'decrypt_done'
@@ -217,31 +218,7 @@ adminUploads.get('/', (c) => {
 adminUploads.get('/timeseries', (c) => {
   const { from, to, range } = parseTimeRange(c)
   // 复用 adminStats.ts 里的本地时区桶切片逻辑（避免 UTC 0 点和本地 0 点错位）
-  const TZ_OFFSET_MS = -new Date().getTimezoneOffset() * 60_000
-  const DAY_BUCKET_SQL = `((ts + ${TZ_OFFSET_MS}) / 86400000) * 86400000 - ${TZ_OFFSET_MS}`
-
-  // v0.4.8 起 reject_total 改为「狭义被拒」(剔除 LARGE_BATCH_DISMISSED)；
-  // 主动取消独立成 user_dismissed 字段，前端在 UploadsTrendChart 里单独渲染
-  const rows = db
-    .prepare(
-      `SELECT ${DAY_BUCKET_SQL} AS day,
-              SUM(CASE WHEN event = 'upload_attempt' THEN 1 ELSE 0 END) AS attempt,
-              SUM(CASE WHEN event = 'upload_reject'
-                        AND COALESCE(json_extract(props,'$.reject_reason'),'') != 'LARGE_BATCH_DISMISSED'
-                       THEN 1 ELSE 0 END) AS reject_total,
-              SUM(CASE WHEN event = 'upload_reject' AND json_extract(props,'$.reject_reason') = 'FORMAT_UNSUPPORTED' THEN 1 ELSE 0 END) AS reject_format,
-              SUM(CASE WHEN event = 'upload_reject' AND json_extract(props,'$.reject_reason') = 'SIZE_EXCEEDED'       THEN 1 ELSE 0 END) AS reject_size,
-              SUM(CASE WHEN event = 'upload_reject' AND json_extract(props,'$.reject_reason') = 'QUEUE_FULL'          THEN 1 ELSE 0 END) AS reject_queue,
-              SUM(CASE WHEN event = 'upload_reject' AND json_extract(props,'$.reject_reason') = 'LARGE_BATCH_DISMISSED' THEN 1 ELSE 0 END) AS user_dismissed
-         FROM events
-        WHERE ts >= ? AND ts <= ?
-          AND event IN ('upload_attempt','upload_reject')
-        GROUP BY day ORDER BY day`,
-    )
-    .all(from, to) as Array<{
-      day: number; attempt: number; reject_total: number
-      reject_format: number; reject_size: number; reject_queue: number; user_dismissed: number
-    }>
+  const rows = reportRows('uploads', from, to)
 
   return c.json({ range, from, to, points: rows })
 })
@@ -251,30 +228,7 @@ adminUploads.get('/timeseries', (c) => {
 // 前端按勾选的（格式, 指标）笛卡尔积渲染折线
 adminUploads.get('/by-format', (c) => {
   const { from, to, range } = parseTimeRange(c)
-  const TZ_OFFSET_MS = -new Date().getTimezoneOffset() * 60_000
-  const DAY_BUCKET_SQL = `((ts + ${TZ_OFFSET_MS}) / 86400000) * 86400000 - ${TZ_OFFSET_MS}`
-
-  const rawRows = db
-    .prepare(
-      `SELECT ${DAY_BUCKET_SQL} AS day,
-              json_extract(props,'$.file_ext') AS ext,
-              COUNT(*) AS total,
-              SUM(CASE WHEN file_id IS NOT NULL AND EXISTS (
-                SELECT 1 FROM events d WHERE d.file_id = events.file_id
-                  AND d.event IN ('decrypt_done','transcode_done')
-              ) THEN 1 ELSE 0 END) AS success,
-              SUM(CASE WHEN file_id IS NOT NULL AND EXISTS (
-                SELECT 1 FROM events d WHERE d.file_id = events.file_id
-                  AND d.event IN ('decrypt_fail','transcode_fail')
-              ) THEN 1 ELSE 0 END) AS fail
-         FROM events
-        WHERE ts >= ? AND ts <= ?
-          AND event = 'upload_attempt'
-          AND json_extract(props,'$.file_ext') IS NOT NULL
-        GROUP BY day, ext
-        ORDER BY day ASC`,
-    )
-    .all(from, to) as Array<{ day: number; ext: string; total: number; success: number; fail: number }>
+  const rawRows = reportRows('uploadFormats', from, to)
 
   // 重塑为 [{ day, ncm: {total,success,fail}, kgm: {...}, ... }]
   // 同日全部格式 total 之和用于前端算「格式占比」（占当日全部上传的比例）

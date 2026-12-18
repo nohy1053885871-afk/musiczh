@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useReport, ReportFailure } from '../lib/useReport'
+import { useEffect, useMemo, useState } from 'react'
 import { Space, Typography, Button, Drawer, Input, Select, Tag, Descriptions, Table } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
@@ -26,7 +27,6 @@ export function VisitorsPage() {
   const [deviceType, setDeviceType] = useState('')
   const [channel, setChannel] = useState('')
   const [data, setData] = useState<VisitorsResp | null>(null)
-  const [loading, setLoading] = useState(false)
   const [detail, setDetail] = useState<VisitorDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
 
@@ -35,9 +35,8 @@ export function VisitorsPage() {
     return k === 'range' ? { range: v } : Object.fromEntries(new URLSearchParams(rq))
   }, [rq])
 
-  const load = useCallback(() => {
-    setLoading(true)
-    api
+  const { loading, error, reload } = useReport(
+    signal => api
       .visitors({
         ...queryParams,
         page,
@@ -47,12 +46,10 @@ export function VisitorsPage() {
         os: os || undefined,
         device_type: deviceType || undefined,
         channel: channel || undefined,
-      })
-      .then(setData)
-      .finally(() => setLoading(false))
-  }, [queryParams, page, q, browser, os, deviceType, channel])
-
-  useEffect(() => { load() }, [load])
+      }, signal),
+    setData,
+    [queryParams, page, q, browser, os, deviceType, channel],
+  )
   useEffect(() => { setPage(1) }, [q, browser, os, deviceType, channel, rq])
 
   const openDetail = async (visitorId: string) => {
@@ -95,7 +92,8 @@ export function VisitorsPage() {
       ) },
   ]
 
-  return (
+  return (<>
+    <ReportFailure error={error} retry={reload} />
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
         <div>
@@ -104,9 +102,9 @@ export function VisitorsPage() {
             按 visitor_id 聚合的访问明细（任意事件去重，与 Overview「UV」按 pageview 去重的口径不同）· 末访倒序
           </Text>
         </div>
-        <Space>
+        <Space wrap className="report-range-controls">
           <AppRangePicker value={range} onChange={setRange} />
-          <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>刷新</Button>
+          <Button icon={<ReloadOutlined />} onClick={reload} loading={loading}>刷新</Button>
         </Space>
       </div>
 
@@ -215,5 +213,6 @@ export function VisitorsPage() {
         )}
       </Drawer>
     </div>
+  </>
   )
 }

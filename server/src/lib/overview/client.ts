@@ -82,7 +82,11 @@ export async function getOverviewBundle(
     }
   }
 
+  if (inFlight.size >= 8) throw new Error('overview queue full')
   const task = callWorker('compute', request).then((value) => {
+    for (const [key, entry] of cache) {
+      if (entry.expiresAt <= Date.now() || cache.size >= 64) cache.delete(key)
+    }
     cache.set(options.cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, value })
     console.log(JSON.stringify({
       type: 'overview_bundle_request', cache: 'miss', key: options.cacheKey,
@@ -99,10 +103,13 @@ export async function getOverviewBundle(
 
 export function startOverviewRollupTimer(): void {
   if (rollupTimer) return
+  let catchingUp = false
   const tick = () => {
+    if (catchingUp) return
+    catchingUp = true
     callWorker('catchup').catch((error) => {
       console.error('[overview-rollup] catchup failed', error)
-    })
+    }).finally(() => { catchingUp = false })
   }
   rollupTimer = setInterval(tick, 30_000)
   rollupTimer.unref()
