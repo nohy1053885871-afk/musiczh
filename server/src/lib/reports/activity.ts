@@ -69,7 +69,7 @@ export function activityRange(kind: Kind, from: number, to: number) {
   db.exec('DROP TABLE IF EXISTS ' + table)
   db.exec(`CREATE TEMP TABLE ${table} AS SELECT ${columns} FROM report_${kind} WHERE 0`)
   const raw = db.prepare(`INSERT INTO ${table} ${sql}`)
-  if (useRawRows(kind)) { raw.run(from, to); return }
+  if (useRawRows(kind)) { raw.run(from, to); return { sql: `SELECT ${columns} FROM ${table}`, params: [] as number[] } }
   const ready = db.prepare('SELECT day FROM report_activity_days WHERE ready=1 AND day>=? AND day<? ORDER BY day')
     .pluck().all(first, end) as number[]
   let cursor = from
@@ -78,14 +78,15 @@ export function activityRange(kind: Kind, from: number, to: number) {
     cursor = day + DAY
   }
   if (cursor <= to) raw.run(cursor, to)
-  db.prepare(`INSERT INTO ${table} SELECT ${columns} FROM report_${kind}
-    JOIN report_activity_days USING(day) WHERE ready=1 AND day>=? AND day<?`).run(first, end)
+  return { sql: `SELECT ${columns} FROM ${table} UNION ALL
+    SELECT ${columns} FROM report_${kind}
+    JOIN report_activity_days USING(day) WHERE ready=1 AND day>=? AND day<?`, params: [first,end] }
 }
 
 export function buttonRows(from: number, to: number) {
   return db.transaction(() => {
-    activityRange('buttons', from, to)
+    const range = activityRange('buttons', from, to)
     return db.prepare(`SELECT event,sum(n) AS pv,count(DISTINCT visitor_id) AS uv
-      FROM temp.range_buttons GROUP BY event ORDER BY pv DESC`).all() as { event: string; pv: number; uv: number }[]
+      FROM (${range.sql}) GROUP BY event ORDER BY pv DESC`).all(...range.params) as { event: string; pv: number; uv: number }[]
   })()
 }

@@ -1,3 +1,4 @@
+import { listRows,countRows } from '../lib/reports/listCounts.js'
 import { parseTimeRange } from '../lib/timeRange.js'
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -49,7 +50,10 @@ adminSuccesses.get('/', (c) => {
 
   const whereSql = `WHERE ${where.join(' AND ')}`
 
-  const total = (db
+  const counts = !q&&from!=null&&to!=null ? listRows('successes',from,to) : null
+  const total = counts ? countRows(counts,row=>
+    (!stage||row.event===STAGE_TO_EVENT[stage])&&(!ext||row.ext===ext)
+  ) : (db
     .prepare(`SELECT COUNT(*) AS n FROM events ${whereSql}`)
     .get(...params) as { n: number }).n
 

@@ -25,3 +25,20 @@ body {
   .report-range-controls .ant-segmented-group { flex-wrap: wrap; }
   .ant-layout-content .ant-table-content { overflow-x: auto; }
 }
+
+
+@media (max-width: 640px) {
+  .performance-trend-card .ant-card-head-wrapper {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .performance-trend-card .ant-card-head-title {
+    flex: 1 0 100%;
+  }
+  .performance-trend-card .ant-card-extra {
+    margin-inline-start: 0;
+  }
+  .performance-trend-card .ant-segmented-group {
+    flex-wrap: wrap;
+  }
+}

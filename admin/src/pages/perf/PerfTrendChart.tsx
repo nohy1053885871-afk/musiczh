@@ -26,13 +26,14 @@ function sourceName(key: string): string {
 }
 
 export function PerfTrendChart({ rq, reloadKey }: { rq: string; reloadKey: number }) {
-  const [data, setData] = useState<PerfTimeseriesResp | null>(null)
+  const [result, setResult] = useState<{ query: string; data: PerfTimeseriesResp } | null>(null)
+  const data = result?.query === rq ? result.data : null
   const [metric, setMetric] = useState<Metric>('convert')
 
   const { loading, error, reload: retryReport } = useReport(
     signal => api
       .perfTimeseries(rq, signal),
-    (d) => { setData(d) },
+    (d) => { setResult({ query: rq, data: d }) },
     [rq],
     reloadKey,
   )
@@ -56,6 +57,7 @@ export function PerfTrendChart({ rq, reloadKey }: { rq: string; reloadKey: numbe
   return (<>
     <ReportFailure error={error} retry={retryReport} />
     <Card
+      className="performance-trend-card"
       title="按来源拆分（每 MB 耗时趋势）"
       extra={
         <Segmented<Metric>

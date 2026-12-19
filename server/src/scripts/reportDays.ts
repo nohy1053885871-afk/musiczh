@@ -1,11 +1,21 @@
+import 'dotenv/config'
 import { statfsSync } from 'node:fs'
 import db from '../db.js'
 import { buildActivity } from '../lib/reports/activity.js'
-import 'dotenv/config'
 import { buildDay, nextDay } from '../lib/reports/buildDays.js'
+import { buildPerfDay, nextPerfDay } from '../lib/reports/perfDistributions.js'
+import { buildVisitorDay, nextVisitorDay } from '../lib/reports/visitorFacts.js'
+import { buildListDay, nextListDay } from '../lib/reports/listCounts.js'
 
 process.on('disconnect', () => process.exit(0))
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+const builders = [
+  { name: 'report_day_built', next: nextDay, build: (day: number) => { buildDay(day); buildActivity(day) } },
+  { name: 'report_perf_day_built', next: nextPerfDay, build: buildPerfDay },
+  { name: 'report_visitor_day_built', next: nextVisitorDay, build: buildVisitorDay },
+  { name: 'report_list_day_built', next: nextListDay, build: buildListDay },
+]
 do {
   const hour = new Date().getHours()
   if (hour === 3 || hour === 4) { await sleep(60_000); continue }
@@ -17,13 +27,17 @@ do {
     await sleep(60_000)
     continue
   }
-  const day = nextDay()
-  if (day === undefined && process.argv.includes('--once')) break
-  if (day !== undefined) {
+  // Fill the newest missing day across all report families before moving backward.
+  const pending = builders.flatMap(builder => {
+    const day = builder.next()
+    return day === undefined ? [] : [{ builder, day }]
+  }).sort((a, b) => b.day - a.day)
+  const task = pending[0]
+  if (!task && process.argv.includes('--once')) break
+  if (task) {
     const start = Date.now()
-    const updated = buildDay(day)
-    buildActivity(day)
-    console.log(JSON.stringify({ event: 'report_day_built', day, updated, ms: Date.now() - start }))
+    task.builder.build(task.day)
+    console.log(JSON.stringify({ event: task.builder.name, day: task.day, ms: Date.now() - start }))
   }
-  await sleep(day === undefined ? 30_000 : 2000)
+  await sleep(task ? 2000 : 30_000)
 } while (true)

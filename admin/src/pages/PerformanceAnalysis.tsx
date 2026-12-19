@@ -1,5 +1,5 @@
 import { useReport, ReportFailure } from '../lib/useReport'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Row, Col, Card, Statistic, Table, Button, Space, Typography, Tooltip as AntTooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { ReloadOutlined, InfoCircleOutlined } from '@ant-design/icons'
@@ -37,15 +37,22 @@ export function PerformanceAnalysisPage() {
   const [reloadKey, setReloadKey] = useState(0)
   const reload = () => setReloadKey((k) => k + 1)
 
-  const [perf, setPerf] = useState<PerfResp | null>(null)
+  const [result, setResult] = useState<{ query: string; data: PerfResp } | null>(null)
+  const perf = result?.query === rq ? result.data : null
 
   const { loading, error, reload: retryReport } = useReport(
     signal => api
       .perf(rq, signal),
-    (d) => { setPerf(d) },
+    (d) => { setResult({ query: rq, data: d }) },
     [rq],
     reloadKey,
   )
+
+  useEffect(() => {
+    if (loading || error || perf?.percentiles_ready !== false) return
+    const timer = window.setTimeout(retryReport, 30_000)
+    return () => window.clearTimeout(timer)
+  }, [loading, error, perf, retryReport])
 
   const pf = perf?.per_file
   const pm = perf?.per_mb
@@ -76,6 +83,7 @@ export function PerformanceAnalysisPage() {
         </Space>
       </div>
 
+      {perf?.percentiles_ready === false && <Text type="secondary">历史耗时分位数正在汇总，均值和趋势可先查看。分位数就绪后自动刷新。</Text>}
       {/* 第一行：每文件耗时（均值 + 分位数） */}
       <div>
         <Title level={5} style={{ margin: '0 0 12px' }}>

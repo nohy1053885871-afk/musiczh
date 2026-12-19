@@ -1,3 +1,4 @@
+import { listRows } from './reports/listCounts.js'
 import db from '../db.js'
 
 export type BrowserCompatStatsRow = {
@@ -16,6 +17,27 @@ export function getBrowserCompatStats(
   from: number,
   to: number,
 ): BrowserCompatStatsRow[] {
+  const rows = listRows('compat', from, to)
+  if (rows) {
+    const groups = new Map<string, { values: BrowserCompatStatsRow; visitors: Record<string, Set<string>> }>()
+    for (const row of rows) {
+      const dimensions = [String(row.browser_family ?? 'unknown'), String(row.detected_version ?? 'unknown'), String(row.required_version ?? 'unknown')]
+      const key = JSON.stringify(dimensions)
+      const group = groups.get(key) ?? {
+        values: {
+          browser_family: dimensions[0], detected_version: dimensions[1], required_version: dimensions[2],
+          view_pv: 0, view_uv: 0, confirm_pv: 0, confirm_uv: 0, close_pv: 0, close_uv: 0
+        },
+        visitors: { view: new Set<string>(), confirm: new Set<string>(), close: new Set<string>() },
+      }
+      const event = row.event!.replace('dialog_browser_compat_', '') as 'view' | 'confirm' | 'close'
+      group.values[`${event}_pv`] += row.n
+      if (row.visitor_id !== undefined) group.visitors[event].add(row.visitor_id)
+      groups.set(key, group)
+    }
+    return [...groups.values()].map(({ values, visitors }) => ({ ...values, view_uv: visitors.view.size, confirm_uv: visitors.confirm.size, close_uv: visitors.close.size }))
+      .sort((a, b) => b.view_pv - a.view_pv || a.browser_family.localeCompare(b.browser_family) || a.detected_version.localeCompare(b.detected_version))
+  }
   return db
     .prepare(
       `SELECT COALESCE(json_extract(props,'$.browser_family'), 'unknown') AS browser_family,

@@ -1,3 +1,4 @@
+import { listRows,groupCounts } from '../lib/reports/listCounts.js'
 import { parseTimeRange } from '../lib/timeRange.js'
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -35,10 +36,6 @@ adminFailures.get('/', (c) => {
   if (to)    { where.push('ts <= ?'); params.push(to) }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
 
-  const total = (db
-    .prepare(`SELECT COUNT(*) AS n FROM failures ${whereSql}`)
-    .get(...params) as { n: number }).n
-
   const offset = (page - 1) * size
   const rows = db
     .prepare(
@@ -51,12 +48,16 @@ adminFailures.get('/', (c) => {
     .all(...params, size, offset)
 
   // 同时返回错误码聚合，便于左侧过滤面板
-  const codeAgg = db
+  const counts = !q&&from!=null&&to!=null ? listRows('failures',from,to) : null
+  const codeAgg = counts ? groupCounts(counts.filter(row=>
+    (!stage||row.stage===stage)&&(!code||row.code===code)&&(!ext||row.ext===ext)
+  ),'code').map(({value,n})=>({error_code:value,n})) : db
     .prepare(
       `SELECT error_code, COUNT(*) AS n FROM failures ${whereSql}
         GROUP BY error_code ORDER BY n DESC`,
     )
-    .all(...params)
+    .all(...params) as {error_code:string|null;n:number}[]
+  const total=codeAgg.reduce((sum,row)=>sum+row.n,0)
 
   return c.json({ total, page, size, rows, code_agg: codeAgg })
 })

@@ -1,4 +1,4 @@
-import { activityRange } from '../lib/reports/activity.js'
+import { materializeVisitors } from '../lib/reports/visitorFacts.js'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import db from '../db.js'
@@ -20,40 +20,14 @@ const ListQuery = z.object({
   size: z.coerce.number().int().min(1).max(200).default(10),
 })
 
-// TEMP 表随当前只读报表连接销毁。筛选和排序在 SQLite 内执行。
-db.function('visitor_device', { deterministic: true }, (ua: string | null) => JSON.stringify(parseUA(ua)))
-db.function('visitor_channel', { deterministic: true }, classifyChannel)
-
 adminVisitors.get('/', (c) => {
   const { from, to, range } = parseTimeRange(c)
   const parsed = ListQuery.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
   if (!parsed.success) return c.json({ error: 'invalid_query', detail: parsed.error.issues }, 400)
   const { q, browser, os, device_type, channel, page, size } = parsed.data
 
-  db.transaction(() => {
-    activityRange('sessions',from,to)
-    db.exec(`DROP TABLE IF EXISTS temp.report_visitors;
-      CREATE TEMP TABLE report_visitors AS
-      WITH ranked AS (
-        SELECT s.*, f.ts AS first_ts,l.ts AS last_ts,p.ts AS pv_ts,
-          row_number() OVER (PARTITION BY s.visitor_id ORDER BY f.ts,s.first_id) AS first,
-          row_number() OVER (PARTITION BY s.visitor_id ORDER BY l.ts DESC,s.last_id) AS last,
-          row_number() OVER (PARTITION BY s.visitor_id ORDER BY p.ts IS NULL,p.ts,s.pv_id) AS first_pv
-          FROM temp.range_sessions s JOIN events f ON f.id=s.first_id
-          JOIN events l ON l.id=s.last_id LEFT JOIN events p ON p.id=s.pv_id
-      ), agg AS (
-        SELECT visitor_id,min(first_ts) AS first_ts,max(last_ts) AS last_ts,
-          count(DISTINCT session_id) AS sessions,sum(n) AS events,
-          max(CASE WHEN first=1 THEN first_id END) AS f,
-          max(CASE WHEN last=1 THEN last_id END) AS l,
-          max(CASE WHEN first_pv=1 THEN pv_id END) AS p
-          FROM ranked GROUP BY visitor_id
-      )
-      SELECT a.visitor_id,a.first_ts,a.last_ts,a.sessions,a.events,l.ua,l.ip,f.page AS first_page,
-         json_extract(p.props,'$.referrer') AS referrer,visitor_device(l.ua) AS device,
-         visitor_channel(json_extract(p.props,'$.referrer')) AS channel
-       FROM agg a JOIN events l ON l.id=a.l JOIN events f ON f.id=a.f LEFT JOIN events p ON p.id=a.p`)
-  })()
+  return db.transaction(() => {
+  materializeVisitors(from,to)
   const columns = {
     browser: "json_extract(device,'$.browser')", os: "json_extract(device,'$.os')",
     device_type: "json_extract(device,'$.device_type')", channel: 'channel',
@@ -66,9 +40,15 @@ adminVisitors.get('/', (c) => {
   if (q) { filters.push('instr(lower(visitor_id),lower(?)) > 0'); params.push(q) }
   const where = filters.length ? ' WHERE ' + filters.join(' AND ') : ''
   const total = (db.prepare('SELECT COUNT(*) AS n FROM temp.report_visitors' + where).get(...params) as { n:number }).n
-  const rows = db.prepare(`SELECT visitor_id,first_ts,last_ts,sessions,events,ua,ip,first_page,referrer,channel,
-    ${columns.browser} AS browser,${columns.os} AS os,${columns.device_type} AS device_type
-    FROM temp.report_visitors ${where} ORDER BY last_ts DESC,visitor_id LIMIT ? OFFSET ?`)
+  const rows = db.prepare(`WITH page AS (
+      SELECT visitor_id,first_ts,last_ts,sessions,events,f,l,p,channel,
+        ${columns.browser} AS browser,${columns.os} AS os,${columns.device_type} AS device_type
+      FROM temp.report_visitors ${where} ORDER BY last_ts DESC,visitor_id LIMIT ? OFFSET ?
+    )
+    SELECT page.visitor_id,page.first_ts,page.last_ts,page.sessions,page.events,l.ua,l.ip,f.page AS first_page,
+      json_extract(p.props,'$.referrer') AS referrer,page.channel,page.browser,page.os,page.device_type
+    FROM page JOIN events l ON l.id=page.l JOIN events f ON f.id=page.f LEFT JOIN events p ON p.id=page.p
+    ORDER BY page.last_ts DESC,page.visitor_id`)
     .all(...params,size,(page-1)*size)
   const distinctOf = (key: keyof typeof columns) => db.prepare(
     `SELECT DISTINCT ${columns[key]} FROM temp.report_visitors ORDER BY 1`,
@@ -88,6 +68,7 @@ adminVisitors.get('/', (c) => {
       channels: distinctOf('channel'),
     },
   })
+  })()
 })
 
 adminVisitors.get('/:id', (c) => {
