@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import db from '../db.js'
+import { readPerfDistributions } from '../lib/reports/perfDistributions.js'
 import { parseTimeRange } from '../lib/timeRange.js'
 import { reportRows } from '../lib/reports/daily.js'
 
@@ -18,36 +19,31 @@ adminStats.get('/perf', (c) => {
   const MB = 1048576
   const div = (num: number, den: number) => (den > 0 ? num / den : null)
 
-  // 每个成功事件只回表和解析一次；排序临时表保留精确的区间分位数。
-  db.exec('DROP TABLE IF EXISTS temp.perf_samples')
-  db.prepare(`CREATE TEMP TABLE perf_samples AS
-    SELECT event,file_id,json_extract(props,'$.source') AS source,
-       CAST(json_extract(props,'$.file_size') AS REAL) AS bytes,
-       CAST(CASE event WHEN 'decrypt_done' THEN json_extract(props,'$.decrypt_ms')
-                 ELSE json_extract(props,'$.transcode_ms') END AS REAL) AS ms
-      FROM events WHERE ts BETWEEN ? AND ? AND event IN ('decrypt_done','transcode_done')`)
-    .run(from,to)
-  db.exec('CREATE INDEX temp.perf_sample_duration ON perf_samples(event,ms)')
+  const { rows, distribution } = db.transaction(() => ({
+    rows: reportRows('performance', from, to),
+    distribution: readPerfDistributions(from, to),
+  }))()
   type Totals = { s_ms: number; s_bytes: number; n: number }
-  const aggregate = (event: string) => db.prepare(`SELECT coalesce(sum(ms),0) AS s_ms,
-    coalesce(sum(bytes),0) AS s_bytes,count(*) AS n FROM temp.perf_samples
-    WHERE event=? AND ms IS NOT NULL`).get(event) as Totals
-  const d = aggregate('decrypt_done')
-  const t = aggregate('transcode_done')
-  function percentile(event: string, count: number, fraction: number) {
-    if (!count) return null
-    return db.prepare('SELECT ms FROM temp.perf_samples WHERE event=? AND ms IS NOT NULL ORDER BY ms LIMIT 1 OFFSET ?')
-      .pluck().get(event, Math.floor((count-1)*fraction)) as number
+  const empty = (): Totals => ({ s_ms: 0, s_bytes: 0, n: 0 })
+  const combine = (target: Totals, row: Totals) => {
+    target.s_ms += row.s_ms ?? 0
+    target.s_bytes += row.s_bytes ?? 0
+    target.n += row.n
   }
-  const dp = { p50: percentile('decrypt_done',d.n,0.5), p95: percentile('decrypt_done',d.n,0.95) }
-  const tp = { p50: percentile('transcode_done',t.n,0.5), p95: percentile('transcode_done',t.n,0.95) }
-  const e2e = db.prepare(`WITH files AS (SELECT sum(ms) AS v FROM temp.perf_samples
-    WHERE file_id IS NOT NULL GROUP BY file_id HAVING sum(ms)>0),
-    ranked AS (SELECT v,row_number() OVER(ORDER BY v)-1 AS pos,count(*) OVER() AS n FROM files)
-    SELECT max(CASE WHEN pos=(n-1)/2 THEN v END) AS p50,
-           max(CASE WHEN pos=CAST((n-1)*0.95 AS INTEGER) THEN v END) AS p95 FROM ranked`)
-    .get() as { p50:number|null; p95:number|null }
-
+  const d = empty(), t = empty()
+  const sources = new Map<string, Map<string | null, Totals>>()
+  for (const row of rows) {
+    combine(row.event === 'decrypt_done' ? d : t, row as Totals)
+    const bySource = sources.get(row.event) ?? new Map<string | null, Totals>()
+    sources.set(row.event, bySource)
+    const total = bySource.get(row.source) ?? empty()
+    combine(total, row as Totals)
+    bySource.set(row.source, total)
+  }
+  const unknown = { p50: null, p95: null }
+  const dp = distribution?.decrypt ?? unknown
+  const tp = distribution?.transcode ?? unknown
+  const e2e = distribution?.files ?? unknown
   const per_file = {
     convert_avg_ms: div(d.s_ms + t.s_ms, d.n + t.n), // 按处理次数
     convert_e2e_p50_ms: e2e.p50,
@@ -69,9 +65,7 @@ adminStats.get('/perf', (c) => {
   }
 
   // 按来源拆分：decrypt_done.source ∈ ncm/kgm/vpr/qmc；transcode_done.source 为 NULL = 原始 flac/ogg 直传
-  const bySourceRows = (event: string) => db.prepare(`SELECT source, sum(ms) AS s_ms,
-    coalesce(sum(bytes),0) AS s_bytes,count(*) AS n FROM temp.perf_samples WHERE event=?
-    AND ms IS NOT NULL GROUP BY source`).all(event) as Array<Totals & { source:string|null }>
+  const bySourceRows = (event: string) => [...(sources.get(event) ?? new Map())].map(([source, total]) => ({ source, ...total }))
 
   type SourceSlot = {
     source: string | null
@@ -104,7 +98,7 @@ adminStats.get('/perf', (c) => {
     (a, b) => b.decrypt_n + b.transcode_n - (a.decrypt_n + a.transcode_n),
   )
 
-  return c.json({ range, from, to, per_file, per_mb, by_source })
+  return c.json({ range, from, to, per_file, per_mb, by_source, percentiles_ready: distribution !== null })
 })
 
 // 性能分析 - 按来源拆分的「每 MB 耗时」按天趋势（v0.6.4）

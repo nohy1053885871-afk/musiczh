@@ -1,3 +1,6 @@
+import { installListCounts } from './lib/reports/listCountSchema.js'
+import { installVisitorFacts } from './lib/reports/visitorFactSchema.js'
+import { installPerfDistributions } from './lib/reports/perfDistributionSchema.js'
 import { installReportDays } from './lib/reports/schema.js'
 import Database from 'better-sqlite3'
 import { readFileSync } from 'node:fs'
@@ -53,6 +56,9 @@ if (readonly) {
 } else {
   migrate()
   installReportDays(db)
+  installPerfDistributions(db)
+  installVisitorFacts(db)
+  installListCounts(db)
 }
 
 export default db

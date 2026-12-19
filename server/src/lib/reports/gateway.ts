@@ -1,74 +1,22 @@
-import { reportLogPath } from './logPath.js'
-import { fork, type ChildProcess } from 'node:child_process'
+import { cancelOverviewSubscription } from '../overview/client.js'
 import { Hono } from 'hono'
 import { requireAdmin } from '../../middleware/auth.js'
+import { ReportExecutor, busy, type Job } from './executor.js'
+import { useRawRows } from './readMode.js'
 
-type Reply = { status: number; body: string }
-type Job = {
-  url: string; cookie: string; started: number; result?: Reply
-  lastPoll: number; legacy: boolean
-  ready: Promise<void>; finish: () => void
-}
 const jobs = new Map<string, Job>()
-const queue: Job[] = []
-let active = false
-let idleTimer: NodeJS.Timeout | undefined
-let child: ChildProcess | undefined
-const busy: Reply = { status: 503, body: '{"error":"report_busy"}' }
-
-function next() {
-  if (active || !queue.length) return
-  const job = queue.shift()!
-  if (!job.legacy && Date.now() - job.lastPoll > 20_000) {
-    job.result = busy
-    job.finish()
-    return next()
-  }
-  const start = Date.now()
-  clearTimeout(idleTimer)
-  active = true
-  const source = import.meta.url.endsWith('.ts')
-  if (child && !child.connected) child = undefined
-  const runner = child ??= fork(new URL(source ? './child.ts' : './child.js', import.meta.url), [], {
-    execArgv: ['--max-old-space-size=192', ...(source ? ['--import', 'tsx'] : [])],
-    env: { ...process.env, MUSICZH_REPORT_READER: '1' },
-    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-  })
-  const done = (reply: Reply) => {
-    clearInterval(timer)
-    runner.off('message', onMessage)
-    runner.off('exit', crashed)
-    runner.off('error', crashed)
-    const path = reportLogPath(new URL(job.url))
-    console.log(JSON.stringify({
-      type: 'report_query', path, queue_ms: start - job.started, duration_ms: Date.now() - start,
-      status: reply.status, response_bytes: Buffer.byteLength(reply.body)
-    }))
-    job.cookie = ''
-    job.result = reply
-    job.started = Date.now()
-    job.finish()
-    active = false
-    if (queue.length) next()
-    else idleTimer = setTimeout(closeIdleReportReader, 60_000).unref()
-  }
-  const crashed = () => {
-    child = undefined
-    done(busy)
-  }
-  const onMessage = (message: unknown) => {
-    if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'report_result') return
-    if ('status' in message && typeof message.status === 'number' && 'body' in message && typeof message.body === 'string') {
-      done({ status: message.status, body: message.body })
-    }
-  }
-  const timer = setInterval(() => {
-    if (Date.now() - start >= 600_000 || (!job.legacy && Date.now() - job.lastPoll > 20_000)) runner.kill('SIGKILL')
-  }, 1000)
-  runner.on('message', onMessage)
-  runner.once('exit', crashed)
-  runner.once('error', crashed)
-  runner.send({ type: 'report_request', url: job.url, cookie: job.cookie })
+const interactive = new ReportExecutor('interactive')
+const detail = new ReportExecutor('detail')
+const routes = new Map([
+  ['/api/admin/stats/perf', 'performance'],
+  ['/api/admin/stats/perf-timeseries', 'performance'],
+  ['/api/admin/stats/format-distribution', 'formats'],
+  ['/api/admin/uploads/timeseries', 'uploads'],
+  ['/api/admin/uploads/by-format', 'uploadFormats'],
+])
+function executor(url: URL) {
+  const report = routes.get(url.pathname)
+  return report && process.env.REPORT_INTERACTIVE_LANE !== 'disabled' && !useRawRows(report) ? interactive : detail
 }
 
 export const reportGateway = new Hono()
@@ -78,6 +26,9 @@ for (const prefix of ['stats', 'uploads', 'downloads', 'successes', 'failures', 
     url.searchParams.sort()
     const key = JSON.stringify([(c as any).get('admin').uid, url.pathname, url.search])
     const now = Date.now()
+    const lane = executor(url)
+    const subscription = c.req.header('x-report-subscription')
+    const token = subscription && /^[a-z0-9-]{16,64}$/i.test(subscription) ? subscription : undefined
     for (const [id, task] of jobs) {
       if (task.result && now - task.started > 30_000) jobs.delete(id)
     }
@@ -92,14 +43,15 @@ for (const prefix of ['stats', 'uploads', 'downloads', 'successes', 'failures', 
         bytes += Buffer.byteLength(saved.result.body)
         if (bytes > 8 * 1024 * 1024 || jobs.size >= 64) jobs.delete(id)
       }
-      if (jobs.size >= 64 || queue.length >= 8) return c.json({ error: 'report_busy' }, 503)
+      if (jobs.size >= 64 || lane.pending >= 8) return c.json({ error: 'report_busy' }, 503)
       let finish!: () => void
       const ready = new Promise<void>(resolve => { finish = resolve })
-      job = { url: url.href, cookie: c.req.header('cookie') ?? '', started: now, lastPoll: now, legacy, ready, finish }
+      job = { url: url.href, cookie: c.req.header('cookie') ?? '', started: now, lastPoll: now, legacy, anonymousPoll: !token, subscriptions: new Set(token ? [token] : []), ready, finish }
       jobs.set(key, job)
-      queue.push(job)
-      next()
+      lane.enqueue(job)
     }
+    if (token) job.subscriptions.add(token)
+    else job.anonymousPoll = true
     job.lastPoll = now
     if (legacy) { job.legacy = true; await job.ready }
     if (!job.result) {
@@ -112,11 +64,24 @@ for (const prefix of ['stats', 'uploads', 'downloads', 'successes', 'failures', 
   })
 }
 
-// 停止接收新任务的调用方可在退出前收回已经空闲的执行器。
+// 同一管理员和查询可共享作业；只取消当前页面订阅，保留其他标签页的订阅。
+reportGateway.post('/report-cancel', requireAdmin, async c => {
+  const payload = await c.req.json().catch(() => null) as { subscription?: unknown } | null
+  if (typeof payload?.subscription !== 'string') return c.json({ error: 'invalid_subscription' }, 400)
+  const uid = (c as any).get('admin').uid
+  cancelOverviewSubscription(uid, payload.subscription)
+  for (const [key, job] of jobs) {
+    if (job.result || JSON.parse(key)[0] !== uid || !job.subscriptions.delete(payload.subscription)) continue
+    if (!job.subscriptions.size && !job.legacy && !job.anonymousPoll) {
+      jobs.delete(key)
+      executor(new URL(job.url)).cancel(job)
+    }
+  }
+  return c.json({ ok: true })
+})
+
 export function closeIdleReportReader() {
-  if (active || queue.length) return
-  clearTimeout(idleTimer)
-  child?.kill()
-  child = undefined
-  jobs.clear()
+  interactive.closeIdle()
+  detail.closeIdle()
+  for (const [key, job] of jobs) if (job.result) jobs.delete(key)
 }

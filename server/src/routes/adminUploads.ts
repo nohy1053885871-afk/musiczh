@@ -1,3 +1,5 @@
+import { listRows,countRows,groupCounts } from '../lib/reports/listCounts.js'
+import { uploadStatusSql } from '../lib/reports/listQueries.js'
 import { reportRows } from '../lib/reports/daily.js'
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -33,19 +35,7 @@ const ListQuery = z.object({
 // pipeline_status 计算用的 CASE 片段，引用 base.file_id / base.event
 // 上游：base AS (SELECT * FROM events WHERE <where>)
 // upload_reject 行不算 pipeline_status；upload_attempt 行按 file_id 关联下游事件
-const PIPELINE_STATUS_SQL = `
-  CASE
-    WHEN b.event = 'upload_reject' THEN NULL
-    WHEN b.file_id IS NULL THEN 'legacy'
-    WHEN EXISTS (SELECT 1 FROM events d WHERE d.file_id = b.file_id
-                   AND d.event IN ('decrypt_done','transcode_done')) THEN 'success'
-    WHEN EXISTS (SELECT 1 FROM events d WHERE d.file_id = b.file_id
-                   AND d.event IN ('decrypt_fail','transcode_fail')) THEN 'failed'
-    WHEN EXISTS (SELECT 1 FROM events d WHERE d.file_id = b.file_id
-                   AND d.event IN ('decrypt_abandon','transcode_abandon')) THEN 'abandoned'
-    ELSE 'pending'
-  END
-`
+const PIPELINE_STATUS_SQL = uploadStatusSql('b')
 
 // 单一 status 参数 → SQL WHERE 片段 + 参数
 function statusToWhere(status: StatusValue): { sql: string; params: any[] } {
@@ -127,7 +117,22 @@ adminUploads.get('/', (c) => {
 
   const whereSql = `WHERE ${where.join(' AND ')}`
 
-  const total = (db
+  const includeAggregates = c.req.query('include_aggregates') !== '0'
+  const counts = !q || includeAggregates ? listRows('uploads',from,to) : null
+  const rejectedReason: Record<string,string> = {
+    rejected_format:'FORMAT_UNSUPPORTED',rejected_size:'SIZE_EXCEEDED',
+    rejected_queue:'QUEUE_FULL',user_dismissed:'LARGE_BATCH_DISMISSED',
+  }
+  const total = counts && !q ? countRows(counts,row=>{
+    if(ext && row.ext!==ext)return false
+    if(status){
+      const rejection=rejectedReason[status]
+      return rejection ? row.event==='upload_reject' && row.reason===rejection : row.event==='upload_attempt' && row.status===status
+    }
+    if(type==='attempt')return row.event==='upload_attempt'
+    if(type==='reject' && row.event!=='upload_reject')return false
+    return !reason||row.reason===reason
+  }) : (db
     .prepare(`SELECT COUNT(*) AS n FROM events ${whereSql}`)
     .get(...params) as { n: number }).n
 
@@ -201,7 +206,9 @@ adminUploads.get('/', (c) => {
   })
 
   // 拒绝原因聚合（侧栏过滤面板用，旧 admin 视图保留）
-  const reasonAgg = db
+  const reasonAgg = !includeAggregates ? [] : counts
+    ? groupCounts(counts.filter(row=>row.event==='upload_reject'),'reason').map(({value,n})=>({reason:value,n}))
+    : db
     .prepare(
       `SELECT json_extract(props,'$.reject_reason') AS reason, COUNT(*) AS n
          FROM events

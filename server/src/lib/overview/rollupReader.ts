@@ -1,3 +1,4 @@
+import { uploadStateCounts } from './stateCounts.js'
 import type Database from 'better-sqlite3'
 import { parseUA } from '../ua.js'
 import { buildSteps, combinationsFromVisitors, DAY_BUCKET_SQL, DAY_MS, dayBucket } from './shared.js'
@@ -208,6 +209,7 @@ export function computeRollupBundle(
 
   }
 
+  const boundaryStarted=performance.now()
   const boundaryMetrics = rawBoundaryMetrics(db, request, fullStart, fullEnd)
   for (const row of boundaryMetrics) {
     const current = dayMetrics.get(row.day) ?? emptyMetrics(row.day)
@@ -216,6 +218,8 @@ export function computeRollupBundle(
   }
 
 
+  const boundaryMetricMs=performance.now()-boundaryStarted
+  const visitorStarted=performance.now()
   const visitorsByDay = new Map<number, {
     uv: number
     uv_sleepno_cn: number
@@ -248,10 +252,10 @@ export function computeRollupBundle(
 
   const totals = emptyMetrics(0)
   for (const row of dayMetrics.values()) mergeMetrics(totals, row)
-  const states = Object.fromEntries((db.prepare(
-    `SELECT status, COUNT(*) AS n FROM overview_file_upload_state
-      WHERE upload_ts >= ? AND upload_ts <= ? GROUP BY status`,
-  ).all(request.from, request.to) as Array<{ status: string; n: number }>).map((row) => [row.status, row.n]))
+  const visitorMs=performance.now()-visitorStarted
+  const stateStarted=performance.now()
+  const states = uploadStateCounts(db,request.from,request.to,fullStart,request.maxEventId==null?fullEnd:0)
+  const stateMs=performance.now()-stateStarted
   const queryMs = performance.now() - queryStarted
   const overview = statsFrom(request, totals, visitors, states)
 
@@ -307,7 +311,7 @@ export function computeRollupBundle(
   console.log(JSON.stringify({
     type: 'overview_bundle_compute', source: 'rollup', range: request.range,
     boundary_days: boundaryMetrics.length, visitor_days: visitorDays,
-    query_ms: Math.round(queryMs), devices_ms: Math.round(deviceMs),
+    query_ms: Math.round(queryMs), boundary_metrics_ms:Math.round(boundaryMetricMs), visitors_ms:Math.round(visitorMs), file_states_ms:Math.round(stateMs), devices_ms: Math.round(deviceMs),
     total_ms: Math.round(performance.now() - started), rollup_lag_ms: rollupLagMs,
   }))
   return {

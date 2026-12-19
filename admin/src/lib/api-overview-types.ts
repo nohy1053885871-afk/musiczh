@@ -142,6 +142,7 @@ export type OverviewResp = {
 
 // 性能分析：无样本时保留 null，前端必须显式显示 '-'。
 export type PerfResp = {
+  percentiles_ready?: boolean
   range: string
   from: number
   to: number

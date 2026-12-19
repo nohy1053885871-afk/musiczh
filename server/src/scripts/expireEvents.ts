@@ -25,10 +25,11 @@ for (const table of ['events', 'failures', 'site_access_events']) {
   console.log('[retention]', table, { cutoff, removed })
 }
 
-for (const table of ['report_days', 'report_activity_days', 'overview_daily_metrics']) {
+for (const table of ['report_days', 'report_activity_days', 'report_perf_days', 'report_visitor_day_state', 'report_list_days', 'overview_daily_metrics']) {
   db.prepare(`DELETE FROM ${table} WHERE day < ?`).run(rawBefore)
 }
 const cleanup = [
+  ['report_visitor_days', 'day,visitor_id', 'day < ?', rawBefore],
   ['report_sessions', 'day,visitor_id,session_id', 'day < ?', rawBefore],
   ['report_buttons', 'day,event,visitor_id', 'day < ?', rawBefore],
   ['overview_daily_visitors', 'day,visitor_id', 'day < ?', rawBefore],

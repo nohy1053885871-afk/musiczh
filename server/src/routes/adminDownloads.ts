@@ -1,3 +1,4 @@
+import { listRows,countRows,groupCounts } from '../lib/reports/listCounts.js'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import db from '../db.js'
@@ -42,7 +43,11 @@ adminDownloads.get('/', (c) => {
 
   const whereSql = `WHERE ${where.join(' AND ')}`
 
-  const total = (db
+  const includeAggregates = c.req.query('include_aggregates') !== '0'
+  const counts = !q || includeAggregates ? listRows('downloads',from,to) : null
+  const total = counts && !q ? countRows(counts,row=>
+    (!type || row.event==='download_'+type) && (!kind||row.kind===kind) && (!ext||row.ext===ext)
+  ) : (db
     .prepare(`SELECT COUNT(*) AS n FROM events ${whereSql}`)
     .get(...params) as { n: number }).n
 
@@ -90,7 +95,9 @@ adminDownloads.get('/', (c) => {
   })
 
   // 下载方式聚合
-  const kindAgg = db
+  const kindAgg = !includeAggregates ? [] : counts
+    ? groupCounts(counts,'kind').map(({value,n})=>({kind:value,n}))
+    : db
     .prepare(
       `SELECT json_extract(props,'$.download_kind') AS kind, COUNT(*) AS n
          FROM events

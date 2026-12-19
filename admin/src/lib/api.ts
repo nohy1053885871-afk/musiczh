@@ -68,8 +68,22 @@ async function request<T = unknown>(path: string, init?: RequestInit): Promise<T
   if (!isFormData && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
+  const signal = init?.signal
+  let subscription: string | undefined
+  const cancel = () => {
+    if (subscription) void fetch(`${BASE}/admin/report-cancel`, {
+      method: 'POST', credentials: 'same-origin', keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription }),
+    }).catch(() => {})
+  }
   if (/^\/admin\/(stats|visitors|uploads|downloads|successes|failures)(?:[/?]|$)/.test(path)) {
     headers.set('Prefer', 'respond-async')
+    if (signal) {
+      subscription = globalThis.crypto.randomUUID()
+      headers.set('X-Report-Subscription', subscription)
+      signal.addEventListener('abort', cancel, { once: true })
+    }
     if ((init?.signal && refreshedReports.has(init.signal)) || path.includes('refresh=1')) {
       headers.set('Cache-Control', 'no-cache')
     }
@@ -79,12 +93,15 @@ async function request<T = unknown>(path: string, init?: RequestInit): Promise<T
     credentials: 'same-origin',
     headers,
   })
-  let res = await fetchOnce()
+  let res: Response
+  try {
+    res = await fetchOnce()
   headers.delete('Cache-Control')
   while (res.status === 202 && res.headers.has('Retry-After')) {
     await new Promise(resolve => setTimeout(resolve, 1000))
     res = await fetchOnce()
-  }
+    }
+  } finally { signal?.removeEventListener('abort', cancel) }
   if (res.status === 401) throw new UnauthorizedError()
   if (!res.ok) {
     let detail: unknown = undefined
@@ -218,7 +235,7 @@ export const api = {
     page?: number; size?: number; type?: 'attempt' | 'reject';
     reason?: string; status?: UploadStatus; ext?: string; q?: string;
     from?: number; to?: number; range?: string
-  }, signal?: AbortSignal) => request<UploadsResp>(`/admin/uploads?${buildQuery(params)}`, { signal }),
+  }, signal?: AbortSignal) => request<UploadsResp>(`/admin/uploads?${buildQuery(params)}&include_aggregates=0`, { signal }),
   uploadDetail: (id: number) => request<UploadDetail>(`/admin/uploads/${id}`),
   uploadsTimeseries: (rangeQuery: string, signal?: AbortSignal) =>
     request<UploadsTimeseriesResp>(`/admin/uploads/timeseries?${rangeQuery}`, { signal }),
@@ -228,6 +245,6 @@ export const api = {
     page?: number; size?: number; type?: 'done' | 'fail';
     kind?: 'single' | 'all_separate' | 'zip';
     ext?: string; q?: string; from?: number; to?: number; range?: string
-  }, signal?: AbortSignal) => request<DownloadsResp>(`/admin/downloads?${buildQuery(params)}`, { signal }),
+  }, signal?: AbortSignal) => request<DownloadsResp>(`/admin/downloads?${buildQuery(params)}&include_aggregates=0`, { signal }),
   downloadDetail: (id: number) => request<DownloadDetail>(`/admin/downloads/${id}`),
 }

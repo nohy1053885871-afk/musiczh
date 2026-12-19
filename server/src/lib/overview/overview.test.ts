@@ -170,3 +170,47 @@ test('worker falls back to raw when rollup read fails and restarts after termina
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+
+test('canceling the final overview subscriber does not block the next queued range', async () => {
+  const directory=mkdtempSync(join(tmpdir(),'musiczh-overview-cancel-'))
+  const path=join(directory,'analytics.db')
+  const db=createDb(path),range=seed(db)
+  db.close()
+  process.env.DB_PATH=path
+  const {getOverviewBundle,subscribeOverview,cancelOverviewSubscription,stopOverviewWorker}=await import('./client.js')
+  try {
+    const request={...range,range:'custom'}
+    subscribeOverview('cancel-older',1,'subscription-older-0001')
+    subscribeOverview('cancel-older',1,'subscription-older-0002')
+    const old=getOverviewBundle(request,{cacheKey:'cancel-older',refresh:true})
+    const rejected=assert.rejects(old,/canceled/)
+    subscribeOverview('cancel-newer',1,'subscription-newer-0003')
+    const newer=getOverviewBundle(request,{cacheKey:'cancel-newer',refresh:true})
+    cancelOverviewSubscription(1,'subscription-older-0001')
+    cancelOverviewSubscription(1,'subscription-older-0002')
+    await rejected
+    assert.equal((await newer).data_source,'raw')
+  }finally{await stopOverviewWorker();rmSync(directory,{recursive:true,force:true})}
+})
+
+test('overview reuses ready daily upload state counts and preserves exact aggregate parity', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'musiczh-overview-list-counts-'))
+  const db = createDb(join(directory, 'analytics.db'))
+  try {
+    const span=seed(db)
+    while(processRollupBatch(db,{allowBuilding:true}).processed){}
+    db.prepare("UPDATE overview_rollup_state SET status='ready'").run()
+    const request={...span,range:'custom'}
+    const before=computeRollupBundle(db,request,0)
+    db.exec('CREATE TABLE report_list_days(day INTEGER PRIMARY KEY,payload TEXT)')
+    const {listQueries}=await import('../reports/listQueries.js')
+    const add=db.prepare('INSERT INTO report_list_days VALUES(?,?)')
+    for(let day=dayBucket(span.from);day<=span.to;day+=DAY_MS){
+      add.run(day,JSON.stringify({uploads:db.prepare(listQueries.uploads).all(day,day+DAY_MS-1)}))
+    }
+    assert.deepEqual(compareOverviewBundles(before,computeRollupBundle(db,request,0)),[])
+    db.prepare('UPDATE report_list_days SET payload=NULL WHERE day=?').run(dayBucket(span.from))
+    assert.deepEqual(compareOverviewBundles(before,computeRollupBundle(db,request,0)),[])
+  }finally{db.close();rmSync(directory,{recursive:true,force:true})}
+})
