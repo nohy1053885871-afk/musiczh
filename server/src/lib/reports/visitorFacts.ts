@@ -72,7 +72,7 @@ function materializeRange(from: number, to: number) {
   db.exec('DROP TABLE IF EXISTS temp.range_visitor_facts')
   db.exec(`CREATE TEMP TABLE range_visitor_facts AS SELECT ${columns} FROM report_visitor_days WHERE 0`)
   const raw = db.prepare('INSERT INTO temp.range_visitor_facts ' + source)
-  if (useRawRows('sessions') || useRawRows('visitors')) { raw.run(from, to); return }
+  if (useRawRows('sessions') || useRawRows('visitors')) { raw.run(from, to); return {sql:`SELECT ${columns} FROM temp.range_visitor_facts`,params:[] as number[]} }
   const first = bucket(from - 1) + DAY, end = bucket(to + 1)
   const ready = db.prepare('SELECT day FROM report_visitor_day_state WHERE day>=? AND day<? AND ready=1 ORDER BY day').pluck().all(first, end) as number[]
   let cursor = from
@@ -81,32 +81,33 @@ function materializeRange(from: number, to: number) {
     cursor = day + DAY
   }
   if (cursor <= to) raw.run(cursor, to)
-  db.prepare(`INSERT INTO temp.range_visitor_facts SELECT ${columns} FROM report_visitor_days
-    JOIN report_visitor_day_state USING(day) WHERE ready=1 AND day>=? AND day<?`).run(first, end)
+  return {sql:`SELECT ${columns} FROM temp.range_visitor_facts UNION ALL
+    SELECT ${columns} FROM report_visitor_days JOIN report_visitor_day_state USING(day)
+    WHERE ready=1 AND day>=? AND day<?`,params:[first,end]}
 }
 
 // Only the final page joins raw event details. Exact cross-day session deduplication
 // still uses the existing daily visitor/session facts.
-export function materializeVisitors(from: number, to: number) {
-  materializeRange(from, to)
-  const sessionRange = activityRange('sessions', from, to)
+export function materializeVisitors(from: number,to: number) {
+  const visitors=materializeRange(from,to)
+  const sessions=activityRange('sessions',from,to)
   db.exec('DROP TABLE IF EXISTS temp.report_visitors')
+  // Fixed-width positive timestamps and event IDs preserve the exact (ts,id)
+  // ordering. Carrying the low-cardinality metadata with the key avoids three
+  // separate visitor window sorts and raw joins across the entire interval.
   db.prepare(`CREATE TEMP TABLE report_visitors AS
-    WITH ranked AS (
-      SELECT *,row_number() OVER (PARTITION BY visitor_id ORDER BY first_ts,first_id) AS first,
-        row_number() OVER (PARTITION BY visitor_id ORDER BY last_ts DESC,last_id) AS last,
-        row_number() OVER (PARTITION BY visitor_id ORDER BY pv_ts IS NULL,pv_ts,pv_id) AS first_pv
-      FROM temp.range_visitor_facts
-    ), agg AS (
+    WITH agg AS (
       SELECT visitor_id,min(first_ts) AS first_ts,max(last_ts) AS last_ts,sum(events) AS events,
-        max(CASE WHEN first=1 THEN first_id END) AS f,
-        max(CASE WHEN last=1 THEN last_id END) AS l,
-        max(CASE WHEN first_pv=1 THEN pv_id END) AS p,
-        max(CASE WHEN last=1 THEN device END) AS device,
-        max(CASE WHEN first_pv=1 THEN channel END) AS channel
-      FROM ranked GROUP BY visitor_id
+        min(printf('%020lld%020lld',first_ts,first_id)) AS first_key,
+        max(printf('%020lld%020lld',last_ts,last_id)||device) AS last_key,
+        min(CASE WHEN pv_id IS NOT NULL THEN printf('%020lld%020lld',pv_ts,pv_id)||channel END) AS pv_key
+      FROM (${visitors.sql}) GROUP BY visitor_id
     ), sessions AS (
-      SELECT visitor_id,count(DISTINCT session_id) AS sessions FROM (${sessionRange.sql}) GROUP BY visitor_id
+      SELECT visitor_id,count(DISTINCT session_id) AS sessions FROM (${sessions.sql}) GROUP BY visitor_id
     )
-    SELECT agg.*,coalesce(sessions.sessions,0) AS sessions FROM agg LEFT JOIN sessions USING(visitor_id)`).run(...sessionRange.params)
+    SELECT agg.visitor_id,first_ts,last_ts,events,coalesce(sessions.sessions,0) AS sessions,
+      cast(substr(first_key,21,20) AS integer) AS f,cast(substr(last_key,21,20) AS integer) AS l,
+      CASE WHEN pv_key IS NOT NULL THEN cast(substr(pv_key,21,20) AS integer) END AS p,
+      substr(last_key,41) AS device,coalesce(substr(pv_key,41),'直接访问') AS channel
+    FROM agg LEFT JOIN sessions USING(visitor_id)`).run(...visitors.params,...sessions.params)
 }
